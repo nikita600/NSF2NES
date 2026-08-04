@@ -70,6 +70,7 @@ public static class SongIncGenerator
         sb.AppendLine($"; Source: {Path.GetFileName(nsfAbsolutePath)}");
         sb.AppendLine();
         sb.AppendLine($"NSF_STARTING_SONG = {header.StartingSong}");
+        sb.AppendLine($"NSF_TOTAL_SONGS   = {header.TotalSongs}");
         sb.AppendLine($"NSF_INIT_ADDR     = ${header.InitAddress:X4}");
         sb.AppendLine($"NSF_PLAY_ADDR     = ${header.PlayAddress:X4}");
         sb.AppendLine();

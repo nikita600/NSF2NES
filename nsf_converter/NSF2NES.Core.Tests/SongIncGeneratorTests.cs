@@ -45,6 +45,7 @@ public class SongIncGeneratorTests
         string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100);
 
         Assert.Contains("NSF_STARTING_SONG = 1", result);
+        Assert.Contains("NSF_TOTAL_SONGS   = 1", result);
         Assert.Contains("NSF_INIT_ADDR     = $8003", result);
         Assert.Contains("NSF_PLAY_ADDR     = $8000", result);
     }

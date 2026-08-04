@@ -108,12 +108,16 @@ Only the Mapper 31 (plain 2A03) path works end-to-end: `nsf2nes convert`
 parses the NSF header, generates `nes_player/core/song.inc`
 (`NSF2NES.Core/SongIncGenerator.cs`), and invokes `ca65`/`ld65`
 (`NSF2NES.Core/Mapper31RomBuilder.cs`) to produce a `.nes` that's been
-verified to actually play in Mesen. `song.inc` is a build artifact now —
-gitignored, regenerated on every conversion, not hand-maintained. The other
-mapper HAL modules (`mappers/mapper24_vrc6.s` etc.) are still empty
-placeholders that exist only to fix the file layout; `MapperSelector` picks
-the right mapper for them, but `NSF2NES.Cli` refuses to build for anything
-other than Mapper 31 so far.
+verified to actually play in Mesen, including switching tracks: Start/Select
+on controller 1 advance/rewind through the NSF's songs (wrapping at
+`NSF_TOTAL_SONGS`) by re-calling `NSF_INIT_ADDR` — see `nmi_handler` in
+`core/main.s`. There's no on-screen UI yet (rendering stays off; no track
+list, title, or number is shown), so this is audio-only for now. `song.inc`
+is a build artifact now — gitignored, regenerated on every conversion, not
+hand-maintained. The other mapper HAL modules (`mappers/mapper24_vrc6.s`
+etc.) are still empty placeholders that exist only to fix the file layout;
+`MapperSelector` picks the right mapper for them, but `NSF2NES.Cli` refuses
+to build for anything other than Mapper 31 so far.
 
 ## Toolchain setup
 
@@ -171,10 +175,13 @@ below. The CLI shells out to the project-local `cc65/bin` (same lookup as
 
 ## Roadmap
 
-- **V1** — NSF 1.0/2.0 parsing, mapper table above, static bankswitch, basic
-  menu UI (track list, title/artist/copyright, next/prev/play/pause).
-- **V2** — dynamic bankswitch translation for expansion-chip targets, NSFe
-  metadata/playlists, simple audio visualizer.
+- **V1** — NSF 1.0/2.0 parsing ✅, mapper table above (Mapper 31 generation ✅,
+  others not implemented), static bankswitch ✅, track switching (Start/Select,
+  no UI) ✅, on-screen menu UI (track list, title/artist/copyright, current
+  track number) — not started.
+- **V2** — dynamic bankswitch translation for expansion-chip targets, larger
+  PRG data / real dynamic bankswitching on Mapper 31, NSFe metadata/playlists,
+  simple audio visualizer.
 
 ## Test assets
 
