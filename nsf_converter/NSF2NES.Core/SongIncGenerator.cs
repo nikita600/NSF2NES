@@ -79,10 +79,25 @@ public static class SongIncGenerator
         sb.AppendLine("nsf_bankswitch_init:");
         sb.AppendLine($"    .byte {string.Join(", ", bankswitchInit)}");
         sb.AppendLine();
+        AppendStringLabel(sb, "song_name_str", header.SongName);
+        AppendStringLabel(sb, "artist_str", header.Artist);
+        AppendStringLabel(sb, "copyright_str", header.Copyright);
+        sb.AppendLine();
         sb.AppendLine(".segment \"NSFDATA\"");
         sb.AppendLine($"    .res {pad}, 0 ; load-address padding, see PadLength");
         sb.AppendLine($"    .incbin \"{incbinPath}\", $80");
 
         return sb.ToString();
+    }
+
+    // Emitted as raw byte values (not a ca65 string literal) so arbitrary
+    // header bytes - including ones core/main.s's font can't render - never
+    // risk breaking the assembler; ascii_to_tile falls back to a blank tile
+    // for anything it doesn't recognize at runtime.
+    private static void AppendStringLabel(StringBuilder sb, string label, string text)
+    {
+        sb.AppendLine($"{label}:");
+        IEnumerable<byte> bytes = System.Text.Encoding.ASCII.GetBytes(text).Append((byte)0);
+        sb.AppendLine($"    .byte {string.Join(", ", bytes)}");
     }
 }

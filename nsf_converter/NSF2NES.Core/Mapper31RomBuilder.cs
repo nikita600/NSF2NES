@@ -22,9 +22,11 @@ public static class Mapper31RomBuilder
 
         ProcessRunner.Run(ca65, ["core/main.s", "-o", "obj/main.o"], nesPlayerDir);
         ProcessRunner.Run(ca65, ["mappers/mapper31.s", "-o", "obj/mapper31.o"], nesPlayerDir);
+        ProcessRunner.Run(ca65, ["res/font.s", "-o", "obj/font.o"], nesPlayerDir);
         ProcessRunner.Run(
             ld65,
-            ["-C", "mappers/mapper31.cfg", "-o", "nes_player.nes", "obj/main.o", "obj/mapper31.o"],
+            ["-C", "mappers/mapper31.cfg", "-o", "nes_player.nes",
+                "obj/main.o", "obj/mapper31.o", "obj/font.o"],
             nesPlayerDir);
 
         File.Copy(Path.Combine(nesPlayerDir, "nes_player.nes"), outputPath, overwrite: true);

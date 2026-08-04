@@ -35,7 +35,8 @@ try {
 
     Invoke-Tool $ca65 core/main.s -o obj/main.o
     Invoke-Tool $ca65 mappers/mapper31.s -o obj/mapper31.o
-    Invoke-Tool $ld65 -C mappers/mapper31.cfg -o nes_player.nes obj/main.o obj/mapper31.o
+    Invoke-Tool $ca65 res/font.s -o obj/font.o
+    Invoke-Tool $ld65 -C mappers/mapper31.cfg -o nes_player.nes obj/main.o obj/mapper31.o obj/font.o
 
     Write-Host "Built nes_player.nes"
 }
