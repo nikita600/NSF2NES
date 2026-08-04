@@ -5,15 +5,29 @@
 ; itself uses for its own bankswitching, so runtime bank switches performed
 ; by the ripped NSF driver code work without any translation on this target
 ; - see README.md "Target mapper selection".
+;
+; Power-on state: only $5FFF is defined at reset (set to $FF, i.e. the last
+; bank, so the CPU vectors at $F000-$FFFF are always reachable). $5FF8-$5FFE
+; are undefined hardware state otherwise - callers must always run this,
+; even for NSFs whose header bankswitch table is all zero ("does not use
+; bankswitching"); in that case song.inc must still provide an identity
+; mapping (0, 1, 2, ..., 7) as nsf_bankswitch_init, not the literal zeros.
+; See core/song.inc.
 
 .export mapper31_init
+.import nsf_bankswitch_init
 
 .segment "CODE"
 
-; Copies the NSF header's bankswitch init table into $5FF8-$5FFF so the
-; ripped NSF data is mapped exactly as the header specifies.
+; Always called once from reset_handler. Copies the eight bankswitch init
+; bytes (nsf_bankswitch_init, provided by song.inc) into $5FF8-$5FFF.
 .proc mapper31_init
-    ; TODO: copy the bankswitch_init_table (patched in by NSF2NES) into
-    ; $5FF8-$5FFF.
+    ldx #0
+loop:
+    lda nsf_bankswitch_init,x
+    sta $5FF8,x
+    inx
+    cpx #8
+    bne loop
     rts
 .endproc

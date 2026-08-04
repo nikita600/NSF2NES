@@ -9,6 +9,15 @@
 
 $ErrorActionPreference = "Stop"
 
+# Native EXEs don't raise terminating errors on a non-zero exit code, so
+# $ErrorActionPreference alone won't stop the script - check manually.
+function Invoke-Tool {
+    & $args[0] $args[1..($args.Length - 1)]
+    if ($LASTEXITCODE -ne 0) {
+        throw "$($args[0]) failed with exit code $LASTEXITCODE"
+    }
+}
+
 $vendoredBin = Join-Path $PSScriptRoot "..\cc65\bin"
 $ca65 = Join-Path $vendoredBin "ca65.exe"
 $ld65 = Join-Path $vendoredBin "ld65.exe"
@@ -22,9 +31,9 @@ Push-Location $PSScriptRoot
 try {
     New-Item -ItemType Directory -Force -Path obj | Out-Null
 
-    & $ca65 core/main.s -o obj/main.o
-    & $ca65 mappers/mapper31.s -o obj/mapper31.o
-    & $ld65 -C mappers/mapper31.cfg -o nes_player.nes obj/main.o obj/mapper31.o
+    Invoke-Tool $ca65 core/main.s -o obj/main.o
+    Invoke-Tool $ca65 mappers/mapper31.s -o obj/mapper31.o
+    Invoke-Tool $ld65 -C mappers/mapper31.cfg -o nes_player.nes obj/main.o obj/mapper31.o
 
     Write-Host "Built nes_player.nes"
 }

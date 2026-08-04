@@ -1,11 +1,13 @@
 ; NSF2NES player - entry point for the Mapper 31 (plain 2A03, no expansion
 ; audio) target.
 ;
-; This is a development scaffold: iNES header, CPU vectors, and RESET/NMI/IRQ
-; handler stubs. It boots and sits in an infinite loop - it does not call
-; into an NSF yet. See mappers/mapper31.s and README.md for the overall plan.
+; This build calls a real NSF's Init/Play routines once per frame - it is a
+; hand-wired milestone build (song.inc below is a checked-in test fixture,
+; not generated) proving the reset/NMI/mapper31 driver logic works before
+; NSF2NES.Cli automates it. See README.md "How it works".
 
 .include "../mappers/mapper31.inc"
+.include "song.inc"
 
 .segment "HEADER"
     .byte "NES", $1A       ; iNES magic
@@ -29,17 +31,52 @@
     ldx #$FF
     txs
 
-    ; TODO: PPU warm-up (two vblank waits), PPU/APU init, mapper31_init,
-    ; then call the NSF Init routine for the starting song.
+    lda #$00
+    sta $2000               ; NMI off
+    sta $2001               ; rendering off
+
+    ; Wait for two vblanks so the PPU has stabilized.
 :   bit $2002
     bpl :-
+:   bit $2002
+    bpl :-
+
+    ; Clear CPU RAM ($0000-$07FF).
+    lda #$00
+    tax
+clear_ram:
+    sta $0000,x
+    sta $0100,x
+    sta $0200,x
+    sta $0300,x
+    sta $0400,x
+    sta $0500,x
+    sta $0600,x
+    sta $0700,x
+    inx
+    bne clear_ram
+
+    jsr mapper31_init
+
+    lda #$0F
+    sta $4015                ; enable pulse 1/2, triangle, noise
+    lda #$40
+    sta $4017                ; disable APU frame IRQ
+
+    lda #(NSF_STARTING_SONG - 1) ; NSF Init wants the song number zero-based
+    ldx #$00                      ; region: 0 = NTSC
+    ldy #$00
+    jsr NSF_INIT_ADDR
+
+    lda #$80
+    sta $2000                ; NMI on - NSF_PLAY_ADDR now runs once per frame
 
 forever:
     jmp forever
 .endproc
 
 .proc nmi_handler
-    ; TODO: call the NSF Play routine once per frame, then update the menu/UI.
+    jsr NSF_PLAY_ADDR
     rti
 .endproc
 

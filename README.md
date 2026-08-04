@@ -52,6 +52,22 @@ their *own* bankswitch code again during playback (uncommon outside large,
 multi-song disks) are not guaranteed to play correctly yet on expansion-chip
 targets — see [Known limitations](#known-limitations).
 
+### Mapper 31: driver code must live at $F000
+
+On power-on, Mapper 31 only guarantees one of its eight 4KB slots: $F000-$FFFF
+is wired to the last PRG bank before any code runs. The other seven slots
+($8000-$EFFF) are undefined hardware state until something writes their
+bank-select registers ($5FF8-$5FFE) — see `mappers/mapper31.s`.
+
+That means our own reset/NMI/IRQ handlers cannot simply follow the NSF data in
+the linker output: if the CPU vectors point into a slot that hasn't been
+explicitly banked yet, RESET fetches a valid pointer (the vector table is
+itself in the guaranteed $F000 slot) but lands on whatever garbage happens to
+be mapped into the target slot — the CPU appears to boot but never executes
+our code. `mappers/mapper31.cfg` pins the `CODE` segment to start at `$F000`
+for exactly this reason, capping the NSF data segment at 28KB ($8000-$EFFF)
+until real per-song bankswitching exists.
+
 ## Repository layout
 
 ```
@@ -68,11 +84,14 @@ targets — see [Known limitations](#known-limitations).
 /cc65                       vendored cc65 toolchain (gitignored, see below)
 ```
 
-Only the Mapper 31 (plain 2A03) path has any real code yet — boot/vector
-scaffold in `nes_player/`, and header parsing + mapper selection in
-`nsf_converter/`. The other mapper HAL modules are empty placeholders that
-exist to fix the file layout; generating and invoking `ca65`/`ld65` from the
-CLI is not implemented yet (see `NSF2NES.Cli/Program.cs`).
+Only the Mapper 31 (plain 2A03) path has real code so far, and it's been
+verified to actually play a real NSF (Mega Man 3) in Mesen: header parsing +
+mapper selection in `nsf_converter/`, boot/mapper-init/NMI-driven playback in
+`nes_player/`. `nes_player/core/song.inc` is currently a checked-in,
+hand-written test fixture (`.incbin`s a real NSF and hardcodes its Init/Play
+addresses) — NSF2NES.Cli does not generate it yet, nor does it invoke
+`ca65`/`ld65` (see `NSF2NES.Cli/Program.cs`). The other mapper HAL modules
+are still empty placeholders that exist only to fix the file layout.
 
 ## Toolchain setup
 
