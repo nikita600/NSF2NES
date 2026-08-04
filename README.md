@@ -84,14 +84,16 @@ until real per-song bankswitching exists.
 /cc65                       vendored cc65 toolchain (gitignored, see below)
 ```
 
-Only the Mapper 31 (plain 2A03) path has real code so far, and it's been
-verified to actually play a real NSF (Mega Man 3) in Mesen: header parsing +
-mapper selection in `nsf_converter/`, boot/mapper-init/NMI-driven playback in
-`nes_player/`. `nes_player/core/song.inc` is currently a checked-in,
-hand-written test fixture (`.incbin`s a real NSF and hardcodes its Init/Play
-addresses) — NSF2NES.Cli does not generate it yet, nor does it invoke
-`ca65`/`ld65` (see `NSF2NES.Cli/Program.cs`). The other mapper HAL modules
-are still empty placeholders that exist only to fix the file layout.
+Only the Mapper 31 (plain 2A03) path works end-to-end: `nsf2nes convert`
+parses the NSF header, generates `nes_player/core/song.inc`
+(`NSF2NES.Core/SongIncGenerator.cs`), and invokes `ca65`/`ld65`
+(`NSF2NES.Core/Mapper31RomBuilder.cs`) to produce a `.nes` that's been
+verified to actually play in Mesen. `song.inc` is a build artifact now —
+gitignored, regenerated on every conversion, not hand-maintained. The other
+mapper HAL modules (`mappers/mapper24_vrc6.s` etc.) are still empty
+placeholders that exist only to fix the file layout; `MapperSelector` picks
+the right mapper for them, but `NSF2NES.Cli` refuses to build for anything
+other than Mapper 31 so far.
 
 ## Toolchain setup
 
@@ -110,19 +112,25 @@ install, so a checkout builds the same way on any machine without touching
 `nes_player/build.ps1` looks for `cc65/bin` next to the repo first and only
 falls back to `ca65`/`ld65` on `PATH` if that folder isn't there.
 
-## Usage (planned)
+## Usage
 
 ```
-dotnet run --project nsf_converter/NSF2NES.Cli -- convert "Mega Man 3.nsf"
+dotnet run --project nsf_converter/NSF2NES.Cli -- convert "Mega Man 3.nsf" [-o output.nes]
 ```
 
-The CLI will shell out to the project-local `cc65/bin` (same lookup as
-`nes_player/build.ps1`) once ROM generation is implemented — there is no
-bundled/embedded assembler. Today the command only parses the NSF header and
-prints the chip/mapper it would target.
+Works today for Mapper 31 (plain 2A03) NSFs that satisfy the constraints
+below. The CLI shells out to the project-local `cc65/bin` (same lookup as
+`nes_player/build.ps1`) — there is no bundled/embedded assembler.
 
 ## Known limitations
 
+- The Mapper 31 target requires the NSF's load address to be exactly `$8000`
+  and its data (past the 128-byte header) to fit in 28KB (see "Mapper 31:
+  driver code must live at $F000"). Both are real constraints hit by two of
+  the three sample files in `/NSF`: *Mission Impossible* loads at `$885D`,
+  and *Monster in my Pocket*'s data is ~40KB. `NSF2NES.Cli` rejects both with
+  a clear error rather than producing a broken ROM. Supporting arbitrary load
+  addresses and larger PRG data is a V2 item.
 - Dynamic (mid-playback) bankswitching is only fully supported on the plain
   2A03 / Mapper 31 target, because that is the one case where the NSF's own
   `$5FF8`-`$5FFF` convention is wired directly into real bank-select hardware.

@@ -1,7 +1,9 @@
-# Builds the Mapper 31 player scaffold with ca65/ld65.
+# Builds the Mapper 31 player with ca65/ld65 - for asm-side dev/debugging
+# without going through the C# pipeline.
 #
-# This is a dev-time sanity build of the boot/vector code in core/main.s,
-# not the real per-NSF build (that will be driven by NSF2NES.Cli).
+# Requires core/song.inc to already exist: either generate it by running
+# `nsf2nes convert` once (NSF2NES.Cli/Program.cs -> SongIncGenerator, see
+# README.md "Usage"), or write one by hand.
 #
 # Toolchain lookup: uses the project-local cc65 install at ../cc65/bin if
 # present (see README.md "Toolchain setup"), otherwise falls back to
