@@ -52,29 +52,37 @@ their *own* bankswitch code again during playback (uncommon outside large,
 multi-song disks) are not guaranteed to play correctly yet on expansion-chip
 targets — see [Known limitations](#known-limitations).
 
-## Repository layout (proposed)
+## Repository layout
 
 ```
-/asm                     ca65 player sources
-  /core                  shared driver: NMI player loop, input, menu UI, font
-  /mappers               one HAL module per target mapper (31, 24, 85, 5, 19, 69)
+/nes_player               ca65 player sources
+  /core                   shared driver: entry point, NMI player loop, input, menu UI, font
+  /mappers                one HAL module (+ linker config) per target mapper (31, 24, 85, 5, 19, 69)
   /res                    UI/font tileset (CHR data)
-/src
-  /NSF2NES.Core           NSF/NSFe parsing, mapper selection, .s generation, cc65 invocation
-  /NSF2NES.Cli            command-line entry point
-/tests
+  build.ps1               dev-time sanity build of the Mapper 31 scaffold
+/nsf_converter             .NET solution
+  /NSF2NES.Core            NSF/NSFe parsing, mapper selection, .s generation, cc65 invocation
+  /NSF2NES.Cli             command-line entry point
   /NSF2NES.Core.Tests
 /NSF                       local NSF test assets (gitignored, see below)
 ```
 
+Only the Mapper 31 (plain 2A03) path has any real code yet — boot/vector
+scaffold in `nes_player/`, and header parsing + mapper selection in
+`nsf_converter/`. The other mapper HAL modules are empty placeholders that
+exist to fix the file layout; generating and invoking `ca65`/`ld65` from the
+CLI is not implemented yet (see `NSF2NES.Cli/Program.cs`).
+
 ## Usage (planned)
 
 ```
-nsf2nes convert "Mega Man 3.nsf" -o "Mega Man 3.nes"
+dotnet run --project nsf_converter/NSF2NES.Cli -- convert "Mega Man 3.nsf"
 ```
 
-Requires `cc65` (`ca65`, `ld65`) available on `PATH`. The CLI shells out to it
-per conversion — there is no bundled/embedded assembler.
+Requires `cc65` (`ca65`, `ld65`) available on `PATH` once ROM generation is
+implemented. The CLI shells out to it per conversion — there is no
+bundled/embedded assembler. Today the command only parses the NSF header and
+prints the chip/mapper it would target.
 
 ## Known limitations
 
