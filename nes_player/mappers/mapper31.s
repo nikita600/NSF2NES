@@ -12,7 +12,13 @@
 ; even for NSFs whose header bankswitch table is all zero ("does not use
 ; bankswitching"); in that case song.inc must still provide an identity
 ; mapping (0, 1, 2, ..., 7) as nsf_bankswitch_init, not the literal zeros.
-; See core/song.inc.
+;
+; The eighth byte (register $5FFF, slot $F000-$FFFF) is always the player's
+; own page (see mappers/mapper31.cfg, CODE pinned at $F000), never whatever
+; the NSF header's own table says for that slot - see
+; NSF2NES.Core/SongIncGenerator.cs (DriverPageIndex). This is safe for
+; "static" NSFs that never read meaningful data from $F000-$FFFF, which is
+; all V1 supports; see core/song.inc.
 
 .export mapper31_init
 .import nsf_bankswitch_init

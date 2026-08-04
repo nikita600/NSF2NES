@@ -38,7 +38,7 @@ each NSF is converted to a ROM using the mapper that matches its expansion chip:
 
 | Expansion chip     | NSF header bit | Target mapper      | Runtime bankswitch (V1) |
 |---------------------|:--------------:|---------------------|--------------------------|
-| None (2A03 only)    | –              | 31 (NSF)            | Full — native `$5FF8`-`$5FFF` |
+| None (2A03 only)    | –              | 31 (NSF)            | Full for registers 0-6\* — native `$5FF8`-`$5FFF` |
 | Konami VRC6         | 0              | 24 (VRC6a)          | Static (Init-time) only |
 | Konami VRC7         | 1              | 85 (VRC7)           | Static (Init-time) only |
 | Nintendo MMC5       | 3              | 5 (MMC5)            | Static (Init-time) only |
@@ -51,6 +51,12 @@ Init time, which covers the large majority of real-world NSFs. Tracks that call
 their *own* bankswitch code again during playback (uncommon outside large,
 multi-song disks) are not guaranteed to play correctly yet on expansion-chip
 targets — see [Known limitations](#known-limitations).
+
+\* Register 7 is the one exception even on Mapper 31: it's permanently
+reserved for the player's own code (see "Mapper 31: driver code must live at
+$F000" below), so a track that dynamically rewrites *that specific* register
+during playback would evict the player and crash. Registers 0-6 have no such
+restriction.
 
 ### Mapper 31: driver code must live at $F000
 
@@ -67,6 +73,20 @@ be mapped into the target slot — the CPU appears to boot but never executes
 our code. `mappers/mapper31.cfg` pins the `CODE` segment to start at `$F000`
 for exactly this reason, capping the NSF data segment at 28KB ($8000-$EFFF)
 until real per-song bankswitching exists.
+
+This means register 7 ($5FFF, slot $F000-$FFFF) is *always* the player's own
+page — `SongIncGenerator` overrides it unconditionally, discarding whatever
+value the NSF's own header specifies for that slot (verified against a real
+NSF that does use bankswitching, *Mission Impossible*, whose header asks for
+page 0 there). This is safe as long as the song's ripped code never actually
+reads meaningful data from $F000-$FFFF; V1 has no way to detect if it does.
+
+Bank numbering for bankswitched NSFs counts 4096-byte pages from the start of
+a *padded* data blob, not from the file's first real byte: `SongIncGenerator`
+prepends `LoadAddress AND $0FFF` zero bytes before the `.incbin`, per the NSF
+spec, so bank boundaries land where the header's table expects them to. This
+matters even when there's no bankswitching, since it's what makes an
+arbitrary (non-$8000) `LoadAddress` work at all.
 
 ## Repository layout
 
@@ -124,13 +144,14 @@ below. The CLI shells out to the project-local `cc65/bin` (same lookup as
 
 ## Known limitations
 
-- The Mapper 31 target requires the NSF's load address to be exactly `$8000`
-  and its data (past the 128-byte header) to fit in 28KB (see "Mapper 31:
-  driver code must live at $F000"). Both are real constraints hit by two of
-  the three sample files in `/NSF`: *Mission Impossible* loads at `$885D`,
-  and *Monster in my Pocket*'s data is ~40KB. `NSF2NES.Cli` rejects both with
-  a clear error rather than producing a broken ROM. Supporting arbitrary load
-  addresses and larger PRG data is a V2 item.
+- The Mapper 31 target requires the NSF's data, plus load-address padding
+  (`LoadAddress AND $0FFF`, see "Mapper 31: driver code must live at $F000"),
+  to fit in 28KB. This is a real constraint: one of the three sample files in
+  `/NSF`, *Monster in my Pocket*, has ~40KB of data and is rejected by
+  `NSF2NES.Cli` with a clear error rather than a broken ROM. Supporting
+  larger PRG data needs real dynamic bankswitching (V2). The other two sample
+  files — including *Mission Impossible*, which both loads at a non-$8000
+  address and genuinely bankswitches — convert and play correctly.
 - Dynamic (mid-playback) bankswitching is only fully supported on the plain
   2A03 / Mapper 31 target, because that is the one case where the NSF's own
   `$5FF8`-`$5FFF` convention is wired directly into real bank-select hardware.

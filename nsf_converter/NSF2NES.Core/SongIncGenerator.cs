@@ -9,14 +9,35 @@ namespace NSF2NES.Core;
 /// </summary>
 public static class SongIncGenerator
 {
-    /// <summary>Mapper 31's PRG window starts at $8000 - the NSF must load there.</summary>
-    public const ushort RequiredLoadAddress = 0x8000;
+    /// <summary>
+    /// Physical page reserved for the player's own code/vectors - always
+    /// register 7 / $F000-$FFFF (mappers/mapper31.cfg pins CODE there), even
+    /// for NSFs whose own bankswitch table asks for something else in that
+    /// slot. Player code always wins that slot; see README.md "Mapper 31:
+    /// driver code must live at $F000" for why, and the residual risk this
+    /// carries for songs that expect to read real data from $F000-$FFFF.
+    /// </summary>
+    public const int DriverPageIndex = 7;
 
     /// <summary>
-    /// nes_player's Mapper 31 target reserves $F000-$FFFF for the player's own
-    /// code/vectors (see mappers/mapper31.cfg), leaving $8000-$EFFF for NSF data.
+    /// Registers 0-6 (7 pages) are available for NSF data; register 7 is
+    /// always reserved for the player. This is also the practical ceiling
+    /// for a "static" (Init-time only) bankswitch NSF: if all of its data
+    /// (plus load-address padding, see PadLength) doesn't fit in 7 pages, it
+    /// must be dynamically re-bankswitching during playback, which V1
+    /// doesn't support - see README.md.
     /// </summary>
-    public const int MaxNsfDataLength = 0x7000;
+    public const int MaxNsfDataLength = DriverPageIndex * 0x1000;
+
+    /// <summary>
+    /// Per the NSF spec, bank numbering counts 4096-byte pages from the
+    /// start of the *padded* data blob, not from its first real byte: pad
+    /// with (LoadAddress AND $0FFF) zero bytes first, so bank 0 lines up
+    /// with whichever page LoadAddress actually falls in. This is required
+    /// for both bankswitched and non-bankswitched NSFs; when LoadAddress is
+    /// already page-aligned (e.g. $8000) the padding is simply zero.
+    /// </summary>
+    public static int PadLength(ushort loadAddress) => loadAddress & 0x0FFF;
 
     /// <param name="nsfAbsolutePath">
     /// Absolute path to the source .nsf file, embedded verbatim via .incbin - the
@@ -25,23 +46,22 @@ public static class SongIncGenerator
     /// <param name="nsfDataLength">Length of the NSF file's data past its 128-byte header.</param>
     public static string Generate(NsfHeader header, string nsfAbsolutePath, long nsfDataLength)
     {
-        if (header.LoadAddress != RequiredLoadAddress)
+        int pad = PadLength(header.LoadAddress);
+
+        if (pad + nsfDataLength > MaxNsfDataLength)
         {
             throw new NotSupportedException(
-                $"NSF load address ${header.LoadAddress:X4} is not supported yet - " +
-                $"the Mapper 31 target requires ${RequiredLoadAddress:X4} (see README.md).");
+                $"NSF data is {nsfDataLength} bytes ({pad} bytes of load-address padding needed), " +
+                $"which exceeds the {MaxNsfDataLength}-byte Mapper 31 scaffold limit (no dynamic " +
+                "bankswitching support yet - see README.md).");
         }
 
-        if (nsfDataLength > MaxNsfDataLength)
-        {
-            throw new NotSupportedException(
-                $"NSF data is {nsfDataLength} bytes, which exceeds the {MaxNsfDataLength}-byte " +
-                "Mapper 31 scaffold limit (no dynamic bankswitching support yet - see README.md).");
-        }
-
+        // Registers 0-6 come from the NSF header verbatim when bankswitched,
+        // or an identity mapping otherwise; register 7 is always overridden
+        // to DriverPageIndex, discarding whatever the header specified there.
         byte[] bankswitchInit = header.UsesBankswitching
-            ? header.BankswitchInit
-            : [0, 1, 2, 3, 4, 5, 6, 7]; // identity mapping - see mappers/mapper31.s
+            ? [.. header.BankswitchInit[..DriverPageIndex], DriverPageIndex]
+            : [0, 1, 2, 3, 4, 5, 6, DriverPageIndex];
 
         string incbinPath = nsfAbsolutePath.Replace('\\', '/');
 
@@ -59,6 +79,7 @@ public static class SongIncGenerator
         sb.AppendLine($"    .byte {string.Join(", ", bankswitchInit)}");
         sb.AppendLine();
         sb.AppendLine(".segment \"NSFDATA\"");
+        sb.AppendLine($"    .res {pad}, 0 ; load-address padding, see PadLength");
         sb.AppendLine($"    .incbin \"{incbinPath}\", $80");
 
         return sb.ToString();
