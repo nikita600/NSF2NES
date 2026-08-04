@@ -1,0 +1,113 @@
+# NSF2NES
+
+Convert NSF / NSFe music files into standalone, self-booting NES ROMs — a playable
+"jukebox" cartridge with an on-screen track list, not just a raw memory dump.
+
+The tool ports the original NSF sound driver code and data onto a real NES memory
+map and wraps it with a small on-cartridge player written in 6502 assembly: track
+selection, title/artist/copyright display, and playback control via the controller.
+
+## How it works
+
+Conversion has two halves:
+
+1. **NSF2NES (C#)** — parses the NSF/NSFe file, decides which physical mapper the
+   target ROM needs (based on the expansion-audio chip flags and bankswitch table
+   in the NSF header), generates a `ca65` assembly file that embeds the NSF binary
+   blob and its metadata, and invokes the `cc65` toolchain (`ca65` + `ld65`) to
+   assemble and link the final `.nes` image.
+2. **Player (ca65 / 6502 assembly)** — a small shared driver (NMI-driven playback
+   loop, controller input, menu/UI, font rendering) plus a per-mapper hardware
+   abstraction layer (HAL) that knows how to program that specific mapper's bank
+   registers.
+
+The C# side never hand-assembles machine code itself — it only generates `.s`
+sources and data tables, then lets `ca65`/`ld65` do the real assembling and linking.
+This keeps the address/bank layout entirely under the assembler's control instead
+of being hardcoded on the C# side.
+
+## Target mapper selection
+
+The NSF format's bankswitching convention (writes to `$5FF8`–`$5FFF`) is a
+*software* convention defined by the NSF spec, not real NES hardware. It happens
+to be exactly what iNES **Mapper 31** implements in hardware/emulators, which is
+why plain NSFs (2A03-only, no expansion audio) map onto it with zero translation.
+
+Expansion-audio chips use their own, unrelated bankswitch register schemes, so
+each NSF is converted to a ROM using the mapper that matches its expansion chip:
+
+| Expansion chip     | NSF header bit | Target mapper      | Runtime bankswitch (V1) |
+|---------------------|:--------------:|---------------------|--------------------------|
+| None (2A03 only)    | –              | 31 (NSF)            | Full — native `$5FF8`-`$5FFF` |
+| Konami VRC6         | 0              | 24 (VRC6a)          | Static (Init-time) only |
+| Konami VRC7         | 1              | 85 (VRC7)           | Static (Init-time) only |
+| Nintendo MMC5       | 3              | 5 (MMC5)            | Static (Init-time) only |
+| Namco 163           | 4              | 19 (N163)           | Static (Init-time) only |
+| Sunsoft 5B          | 5              | 69 (FME-7 / S5B)    | Static (Init-time) only |
+| FDS (Disk System)   | 2              | — (out of scope)    | Not supported            |
+
+"Static" means the driver reproduces the bank layout the NSF header specifies for
+Init time, which covers the large majority of real-world NSFs. Tracks that call
+their *own* bankswitch code again during playback (uncommon outside large,
+multi-song disks) are not guaranteed to play correctly yet on expansion-chip
+targets — see [Known limitations](#known-limitations).
+
+## Repository layout (proposed)
+
+```
+/asm                     ca65 player sources
+  /core                  shared driver: NMI player loop, input, menu UI, font
+  /mappers               one HAL module per target mapper (31, 24, 85, 5, 19, 69)
+  /res                    UI/font tileset (CHR data)
+/src
+  /NSF2NES.Core           NSF/NSFe parsing, mapper selection, .s generation, cc65 invocation
+  /NSF2NES.Cli            command-line entry point
+/tests
+  /NSF2NES.Core.Tests
+/NSF                       local NSF test assets (gitignored, see below)
+```
+
+## Usage (planned)
+
+```
+nsf2nes convert "Mega Man 3.nsf" -o "Mega Man 3.nes"
+```
+
+Requires `cc65` (`ca65`, `ld65`) available on `PATH`. The CLI shells out to it
+per conversion — there is no bundled/embedded assembler.
+
+## Known limitations
+
+- Dynamic (mid-playback) bankswitching is only fully supported on the plain
+  2A03 / Mapper 31 target, because that is the one case where the NSF's own
+  `$5FF8`-`$5FFF` convention is wired directly into real bank-select hardware.
+  On expansion-chip mappers, only the Init-time bank layout is reproduced;
+  NSFs that bankswitch again during playback may misbehave. Fixing this in
+  general requires patching the ripped driver's bankswitch opcodes to target
+  the real mapper's registers — planned for V2.
+- FDS (Famicom Disk System) audio is not supported. It is a disk-based system
+  with its own BIOS, not a cartridge expansion chip, and doesn't fit the
+  "patch a ROM" model the same way.
+- Real NES hardware playback of expansion-chip ROMs requires a cartridge or
+  flash cart that actually implements that chip (e.g. EverDrive N8/N8 Pro,
+  PowerPak). Plain reproduction boards without the chip will not produce sound
+  for those tracks. Emulator playback (Mesen, FCEUX, puNES) is unaffected.
+- NSFe metadata (per-track titles, playlists) is not read yet; only the base
+  NSF 1.0/2.0 header fields are used in V1.
+
+## Roadmap
+
+- **V1** — NSF 1.0/2.0 parsing, mapper table above, static bankswitch, basic
+  menu UI (track list, title/artist/copyright, next/prev/play/pause).
+- **V2** — dynamic bankswitch translation for expansion-chip targets, NSFe
+  metadata/playlists, simple audio visualizer.
+
+## Test assets
+
+The `/NSF` directory holds NSF files used for local testing. These are ripped
+game music and are not owned by this project, so they are gitignored and never
+committed — see `.gitignore`.
+
+## License
+
+TBD.
