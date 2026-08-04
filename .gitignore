@@ -82,3 +82,6 @@ NSF/*
 ### Generated ROMs
 *.nes
 nsf_converter/.idea/*
+
+### Vendored cc65 toolchain (project-local install, see README.md)
+/cc65/

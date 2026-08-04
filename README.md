@@ -65,6 +65,7 @@ targets — see [Known limitations](#known-limitations).
   /NSF2NES.Cli             command-line entry point
   /NSF2NES.Core.Tests
 /NSF                       local NSF test assets (gitignored, see below)
+/cc65                       vendored cc65 toolchain (gitignored, see below)
 ```
 
 Only the Mapper 31 (plain 2A03) path has any real code yet — boot/vector
@@ -73,14 +74,31 @@ scaffold in `nes_player/`, and header parsing + mapper selection in
 exist to fix the file layout; generating and invoking `ca65`/`ld65` from the
 CLI is not implemented yet (see `NSF2NES.Cli/Program.cs`).
 
+## Toolchain setup
+
+The project uses a project-local copy of `cc65` instead of a system-wide
+install, so a checkout builds the same way on any machine without touching
+`PATH`:
+
+1. Download the Windows snapshot build from the cc65 SourceForge project
+   page (https://sourceforge.net/projects/cc65/files/).
+2. Extract it so the executables end up at `cc65/bin/ca65.exe`,
+   `cc65/bin/ld65.exe`, etc. — i.e. the `cc65` folder sits next to
+   `nes_player/` and `nsf_converter/` at the repository root.
+3. `/cc65/` is gitignored (it's a ~75 MB prebuilt third-party toolchain, not
+   project source) — every clone repeats steps 1-2 once.
+
+`nes_player/build.ps1` looks for `cc65/bin` next to the repo first and only
+falls back to `ca65`/`ld65` on `PATH` if that folder isn't there.
+
 ## Usage (planned)
 
 ```
 dotnet run --project nsf_converter/NSF2NES.Cli -- convert "Mega Man 3.nsf"
 ```
 
-Requires `cc65` (`ca65`, `ld65`) available on `PATH` once ROM generation is
-implemented. The CLI shells out to it per conversion — there is no
+The CLI will shell out to the project-local `cc65/bin` (same lookup as
+`nes_player/build.ps1`) once ROM generation is implemented — there is no
 bundled/embedded assembler. Today the command only parses the NSF header and
 prints the chip/mapper it would target.
 

@@ -1,15 +1,33 @@
 # Builds the Mapper 31 player scaffold with ca65/ld65.
-# Requires cc65 (ca65, ld65) on PATH: https://cc65.github.io/
 #
 # This is a dev-time sanity build of the boot/vector code in core/main.s,
 # not the real per-NSF build (that will be driven by NSF2NES.Cli).
+#
+# Toolchain lookup: uses the project-local cc65 install at ../cc65/bin if
+# present (see README.md "Toolchain setup"), otherwise falls back to
+# ca65/ld65 on PATH.
 
 $ErrorActionPreference = "Stop"
 
-New-Item -ItemType Directory -Force -Path obj | Out-Null
+$vendoredBin = Join-Path $PSScriptRoot "..\cc65\bin"
+$ca65 = Join-Path $vendoredBin "ca65.exe"
+$ld65 = Join-Path $vendoredBin "ld65.exe"
 
-ca65 core/main.s -o obj/main.o
-ca65 mappers/mapper31.s -o obj/mapper31.o
-ld65 -C mappers/mapper31.cfg -o nes_player.nes obj/main.o obj/mapper31.o
+if (-not (Test-Path $ca65)) {
+    $ca65 = "ca65"
+    $ld65 = "ld65"
+}
 
-Write-Host "Built nes_player.nes"
+Push-Location $PSScriptRoot
+try {
+    New-Item -ItemType Directory -Force -Path obj | Out-Null
+
+    & $ca65 core/main.s -o obj/main.o
+    & $ca65 mappers/mapper31.s -o obj/mapper31.o
+    & $ld65 -C mappers/mapper31.cfg -o nes_player.nes obj/main.o obj/mapper31.o
+
+    Write-Host "Built nes_player.nes"
+}
+finally {
+    Pop-Location
+}
