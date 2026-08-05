@@ -307,8 +307,23 @@ loop:
 ; Calls NSF_INIT_ADDR with A/X/Y taken from nsf_init_a/x/y (init_current_song
 ; stages these first, since this proc's own prologue needs A for the $5FFF
 ; write and so can't accept the song-number argument directly in A).
+;
+; Re-runs mapper31_init first, every time, not just once at power-on: Play
+; is free to dynamically rebank registers 0-6 as a track plays (that's the
+; whole point of native Mapper 31 passthrough), so by the time a track
+; switch happens those registers have drifted away from nsf_bankswitch_init.
+; Init is defined to run against the header's declared starting layout, not
+; whatever the previous track's Play calls happened to leave behind -
+; skipping this reset fed the new track's Init whatever stale banks were
+; still selected, which is what caused it to intermittently break on a
+; track switch. mapper31_init runs safely from here (RAM): slot 7 is still
+; the driver's own bank at this point (the swap below hasn't happened yet),
+; which is exactly where nsf_bankswitch_init itself lives, and mapper31_init
+; writes the *same* driver page back to register 7 as part of the 8-byte
+; copy, so slot 7 never actually moves out from under its own execution.
 .export call_nsf_init
 .proc call_nsf_init
+    jsr mapper31_init
     lda #NSF_REG7_SONG
     sta $5FFF
     lda nsf_init_a

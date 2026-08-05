@@ -122,6 +122,28 @@ unaffected by PRG bankswitching, so the trampoline (and its `RTS` return
 address) stays reachable throughout, even while slot 7 is showing the song's
 page instead of the player's.
 
+`call_nsf_init` also re-runs `mapper31_init` (mappers/mapper31.s) first,
+every time - not just once at power-on. Registers 0-6 are free to drift away
+from `nsf_bankswitch_init` as a track plays (that's the same native
+passthrough dynamic bankswitching registers 0-6 always had), and Init is
+defined to run against the header's *declared* starting layout, not whatever
+the previous track's `Play` calls left behind. Skipping this reset fed a
+newly-selected track's `Init` whatever stale banks the *previous* track had
+drifted to, which intermittently broke playback on a track switch - how
+badly depended on exactly where in the previous track's bank rotation the
+switch happened to land, which is why it looked "random."
+
+A tempting further step - zeroing general CPU RAM before every Init too,
+the way `reset_handler`'s boot-time clear does, on the theory that a song's
+own code might assume RAM starts zeroed rather than carrying over the
+previous track's `Play`-time state - was tried and reverted: it left
+`Monster in my Pocket` completely unresponsive to Start/Select (the switch
+never returned control to the main loop). Some NSF `Init` routines
+distinguish a genuine cold boot from a same-file re-Init, and forcing every
+switch to look identical to power-on isn't safe to assume in general. Track
+switching still has the original, narrower issue this section describes;
+see "Known limitations".
+
 Playback is NMI-driven (`nmi_handler` calls `call_nsf_play` once per vblank -
 see "How it works"), not polled: an earlier version of this fix kept NMI
 permanently disabled and polled `$2002` for vblank from the main loop
@@ -281,6 +303,12 @@ below. The CLI shells out to the project-local `cc65/bin` (same lookup as
   31's bank-select registers can't be read back to detect such a write. See
   "Mapper 31: driver code must live at $F000" for why this is expected to be
   a narrow case in practice.
+- Track switching (Start/Select) on *Monster in my Pocket* specifically is
+  still unreliable - it can leave playback broken after a switch, and the
+  frequency/exact symptom has varied across attempted fixes (bankswitch
+  register reset before Init and RAM clearing before Init both helped some
+  observed symptoms and not others - see git history on `core/main.s`).
+  Root cause not yet isolated; still open.
 - Dynamic (mid-playback) bankswitching is only fully supported on the plain
   2A03 / Mapper 31 target, because that is the one case where the NSF's own
   `$5FF8`-`$5FFF` convention is wired directly into real bank-select hardware.
