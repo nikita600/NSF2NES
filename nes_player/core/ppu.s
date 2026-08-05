@@ -32,8 +32,17 @@
     rts
 .endproc
 
-; Polls PPUSTATUS until the vblank flag (bit 7) is set.
+; Waits for the next vblank *onset* (PPUSTATUS bit 7 going from clear to
+; set), not just "vblank happens to be active right now": if bit 7 is
+; already set when this starts, a plain "wait until set" returns
+; immediately, with however little of the vblank window happens to be left
+; - not enough margin for a caller that needs close to the full ~2273-cycle
+; budget. init_current_song (song.s) calls this before its own PPU writes
+; for exactly that reason - the two-phase wait (clear, then set) guarantees
+; a freshly-started vblank instead of a possibly-already-half-spent one.
 .proc wait_vblank
+:   bit PPUSTATUS
+    bmi :-
 :   bit PPUSTATUS
     bpl :-
     rts
