@@ -2,9 +2,9 @@
 # without going through the C# pipeline.
 #
 # Requires core/song.inc and mappers/mapper31.cfg to already exist: both are
-# generated together by running `nsf2nes convert` once (NSF2NES.Cli/Program.cs
-# -> SongIncGenerator / Mapper31CfgGenerator, see README.md "Usage"), or write
-# them by hand.
+# generated together by running the NSF2NES.Cli converter once
+# (NSF2NES.Cli/Program.cs -> SongIncGenerator / Mapper31CfgGenerator, see
+# README.md "Usage"), or write them by hand.
 #
 # Toolchain lookup: uses the project-local cc65 install at ../cc65/bin if
 # present (see README.md "Toolchain setup"), otherwise falls back to
@@ -34,10 +34,15 @@ Push-Location $PSScriptRoot
 try {
     New-Item -ItemType Directory -Force -Path obj | Out-Null
 
-    Invoke-Tool $ca65 core/main.s -o obj/main.o
+    $coreSources = "main", "apu", "ppu", "decimal", "input", "song"
+    foreach ($name in $coreSources) {
+        Invoke-Tool $ca65 "core/$name.s" -o "obj/$name.o"
+    }
     Invoke-Tool $ca65 mappers/mapper31.s -o obj/mapper31.o
     Invoke-Tool $ca65 res/font.s -o obj/font.o
-    Invoke-Tool $ld65 -C mappers/mapper31.cfg -o nes_player.nes obj/main.o obj/mapper31.o obj/font.o
+
+    $objFiles = ($coreSources | ForEach-Object { "obj/$_.o" }) + "obj/mapper31.o", "obj/font.o"
+    Invoke-Tool $ld65 -C mappers/mapper31.cfg -o nes_player.nes @objFiles
 
     Write-Host "Built nes_player.nes"
 }

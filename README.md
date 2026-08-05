@@ -276,8 +276,12 @@ falls back to `ca65`/`ld65` on `PATH` if that folder isn't there.
 ## Usage
 
 ```
-dotnet run --project nsf_converter/NSF2NES.Cli -- convert "Mega Man 3.nsf" [-o output.nes]
+nsf2nes "Mega Man 3.nsf" [more.nsf ...]      # convert next to the input(s) - drag-and-drop onto the exe works too
+nsf2nes "Mega Man 3.nsf" -o output.nes       # convert with an explicit output path
+nsf2nes <input folder> <output folder>       # convert every .nsf in a folder
 ```
+
+or, from source: `dotnet run --project nsf_converter/NSF2NES.Cli -- <args>`.
 
 Works today for Mapper 31 (plain 2A03) NSFs that satisfy the constraints
 below. The CLI shells out to the project-local `cc65/bin` (same lookup as
