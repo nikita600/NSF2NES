@@ -137,6 +137,21 @@ to `call_nsf_init`, which runs from the main loop, *not* NMI, whenever a
 track switch happens. `init_current_song` disables NMI around that call and
 re-enables it afterward for exactly this reason.
 
+Two more things `nmi_handler` has to get right, both learned from the same
+NSF: it saves and restores A/X/Y (`PHA`/`TXA PHA`/`TYA PHA` on entry, mirror
+on exit) before/after `call_nsf_play`, since 6502 hardware only auto-saves
+PC and the status flags across an interrupt - without this, an NMI landing
+mid-instruction-sequence in whatever it interrupted would leave that code's
+registers clobbered once it resumed. And controller reading plus
+Start/Select edge-detection live in `nmi_handler` too, not in the main
+loop - an earlier version had the main loop free-running (not vblank-gated)
+and reading the controller thousands of times a frame itself, which
+occasionally fired `next_track`/`prev_track` more than once for a single
+physical button press (a track restarting repeatedly while held). Doing it
+once per vblank, atomically, inside NMI - which is how the main loop worked
+before Play moved there - avoids both problems. The main loop now only
+reacts to the `track_changed` flag `next_track`/`prev_track` set.
+
 `call_nsf_play` only does the same pre-swap when `NSF_PLAY_ADDR` *itself*
 needs it (`NSF_PLAY_NEEDS_REG7_SWAP`, computed in `SongIncGenerator.cs` from
 whether `PlayAddress` falls in `$F000-$FFFF`) - for *Monster in my Pocket*,

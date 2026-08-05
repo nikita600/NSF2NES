@@ -10,7 +10,11 @@
 ; Start/Select on controller 1 switch to the next/previous track (wrapping
 ; at NSF_TOTAL_SONGS), re-calling NSF_INIT_ADDR and redrawing the track
 ; number - song name/artist/copyright never change, since the NSF header
-; only has one of each for the whole file. See README.md "How it works".
+; only has one of each for the whole file. Controller reading and edge
+; detection also happen in NMI, once per vblank (see nmi_handler) - a
+; free-running main-loop poll reading it thousands of times a frame instead
+; occasionally double-fired a track switch while a button was held. See
+; README.md "How it works".
 ;
 ; NSF_INIT_ADDR/NSF_PLAY_ADDR may themselves live inside $F000-$FFFF
 ; (verified against a real NSF that does, *Monster in my Pocket*), the same
@@ -180,38 +184,15 @@ clear_ram:
     sta $2000                ; NMI on - NSF_PLAY_ADDR now runs once per frame
                                ; via nmi_handler, see the file header comment.
 
-; Free-running input loop: read the controller and handle track switches.
-; Not vblank-gated - Play no longer runs here (nmi_handler drives it now), so
-; there's no per-frame cadence this loop itself needs to keep. track_changed
-; (see next_track/prev_track) defers the actual switch to here, in forced
-; blank: NSF_INIT_ADDR (game code, unknown/uncontrolled running time) and the
-; PPU writes in init_current_song must not run mid-frame with rendering on,
-; or they could miss the ~2273-cycle vblank window and corrupt the picture
-; by writing mid-scanline.
+; Main loop only reacts to track_changed (set by next_track/prev_track,
+; called from nmi_handler below - see there for why controller reading and
+; edge-detection moved back into NMI). The actual switch is deferred to
+; here, in forced blank, rather than done from nmi_handler directly:
+; NSF_INIT_ADDR (game code, unknown/uncontrolled running time) and the PPU
+; writes in init_current_song must not run inside an NMI handler with
+; rendering on, or they could miss the ~2273-cycle vblank window and
+; corrupt the picture by writing mid-scanline - see git history.
 main_loop:
-    jsr read_controller
-
-    lda controller_state
-    and #BTN_START
-    beq check_select
-    lda controller_prev
-    and #BTN_START
-    bne check_select
-    jsr next_track
-
-check_select:
-    lda controller_state
-    and #BTN_SELECT
-    beq done_input
-    lda controller_prev
-    and #BTN_SELECT
-    bne done_input
-    jsr prev_track
-
-done_input:
-    lda controller_state
-    sta controller_prev
-
     lda track_changed
     beq main_loop
     lda #$00
@@ -234,16 +215,19 @@ done_input:
 .endproc
 
 ; Hardware only auto-saves/restores PC and the status flags across an
-; interrupt - A/X/Y are NOT preserved, so NMI must save them itself: unlike
-; the old NMI handler (which owned all controller-reading/button logic
-; itself, atomically, with nothing else touching A/X/Y across an NMI
-; boundary), main_loop now spends most of its time mid-sequence through
-; multi-instruction A-register logic (lda controller_state / and #BTN_START
-; / beq ...), and call_nsf_play/NSF_PLAY_ADDR freely clobber A/X/Y. Without
-; this save/restore, an NMI landing mid-sequence corrupts whatever the
-; interrupted code was about to branch on - confirmed to cause spurious
-; track changes (main_loop misreading clobbered A as a real Start/Select
-; press).
+; interrupt - A/X/Y are NOT preserved, so NMI must save them itself.
+;
+; Controller reading and Start/Select edge-detection live here, not in
+; main_loop, and run once per real vblank, atomically (nothing else touches
+; controller_state/controller_prev, and NMI can't preempt itself): an
+; earlier version had main_loop free-running (not vblank-gated) and reading
+; the controller thousands of times a frame, calling next_track/prev_track
+; itself - confirmed to occasionally fire next_track/prev_track more than
+; once per physical button press (a track would restart repeatedly while
+; the button was held). Moving this back into NMI matches how the ripped
+; game's own engine expected to be driven (once per vblank) and removes the
+; free-running loop entirely - main_loop now only reacts to the
+; track_changed flag next_track/prev_track set here.
 .proc nmi_handler
     pha
     txa
@@ -252,6 +236,28 @@ done_input:
     pha
 
     jsr call_nsf_play
+    jsr read_controller
+
+    lda controller_state
+    and #BTN_START
+    beq check_select
+    lda controller_prev
+    and #BTN_START
+    bne check_select
+    jsr next_track
+
+check_select:
+    lda controller_state
+    and #BTN_SELECT
+    beq done_input
+    lda controller_prev
+    and #BTN_SELECT
+    bne done_input
+    jsr prev_track
+
+done_input:
+    lda controller_state
+    sta controller_prev
 
     pla
     tay
@@ -357,7 +363,7 @@ loop:
 .endproc
 
 ; Both procs below only touch current_song and track_changed - cheap and
-; fast, safe to call every frame from the main loop. See "main_loop" in
+; fast, safe to call every frame from nmi_handler. See "main_loop" in
 ; reset_handler for why the actual switch (NSF_INIT_ADDR + redraw) is not
 ; done here.
 .proc next_track
