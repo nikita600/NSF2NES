@@ -2,12 +2,24 @@
 ; audio) target.
 ;
 ; Boots into a static "Now Playing" screen (song name / artist / copyright /
-; track number) and plays NSF_STARTING_SONG via NMI-driven calls to
-; NSF_PLAY_ADDR. Start/Select on controller 1 switch to the next/previous
-; track (wrapping at NSF_TOTAL_SONGS), re-calling NSF_INIT_ADDR and
-; redrawing the track number - song name/artist/copyright never change,
-; since the NSF header only has one of each for the whole file. See
-; README.md "How it works".
+; track number) and plays NSF_STARTING_SONG via poll-driven (not NMI-driven -
+; see below) calls to NSF_PLAY_ADDR. Start/Select on controller 1 switch to
+; the next/previous track (wrapping at NSF_TOTAL_SONGS), re-calling
+; NSF_INIT_ADDR and redrawing the track number - song name/artist/copyright
+; never change, since the NSF header only has one of each for the whole
+; file. See README.md "How it works".
+;
+; Playback is driven by a busy-wait loop polling $2002 for vblank, not by the
+; NMI vector, and NMI stays permanently disabled. This is required, not just
+; a style choice: NSF_INIT_ADDR/NSF_PLAY_ADDR may themselves live inside
+; $F000-$FFFF (verified against a real NSF that does, *Monster in my
+; Pocket*), the same CPU slot our own code and vector table occupy. Calling
+; them means temporarily bankswitching that slot away from our own driver
+; bank to the song's own page - see call_nsf_init/call_nsf_play below and
+; README.md "Mapper 31: driver code must live at $F000". If NMI could fire
+; during that window, it would vector through whatever's currently in that
+; slot (the song's own code, not our handler) and crash; polling instead of
+; interrupting sidesteps that entirely.
 ;
 ; Known cosmetic issue: switching tracks causes a brief one-frame screen
 ; tear, since the redraw below runs in forced blank triggered from the main
@@ -19,6 +31,8 @@
 .include "../res/font.inc"
 .include "song.inc"
 
+.import __RAMCODE_LOAD__, __RAMCODE_RUN__, __RAMCODE_SIZE__
+
 BTN_SELECT = $20
 BTN_START  = $10
 
@@ -27,8 +41,9 @@ TEXT_COL  = 2
 
 .segment "HEADER"
     .byte "NES", $1A       ; iNES magic
-    .byte 2                 ; PRG-ROM: 2 x 16KB = 32KB (dev scaffold size;
-                             ; NSF2NES sizes this per NSF file at conversion time)
+    .byte NSF_PRG_ROM_UNITS ; PRG-ROM size in 16KB units, sized per NSF at
+                             ; conversion time (song.inc) - see
+                             ; NSF2NES.Core/Mapper31CfgGenerator.cs
     .byte 0                 ; CHR-ROM: 0 units = CHR RAM
     .byte $F1                ; flags6: mapper low nibble = 15 (mapper 31), vertical mirroring
     .byte $10                ; flags7: mapper high nibble = 1 (mapper 31)
@@ -51,6 +66,24 @@ nt_hi:             .res 1
 dec100:            .res 1
 dec10:             .res 1
 dec1:              .res 1
+
+; Trampoline state for call_nsf_init/call_nsf_play (RAMCODE, see below).
+; nsf_init_a/x/y stage NSF_INIT_ADDR's call convention (song number / region
+; / 0) since call_nsf_init's own prologue needs A for the $5FFF write and
+; can't take an argument in A directly. Written immediately before, and read
+; immediately after, with no song code running in between, so - unlike a
+; value that had to survive across a Play call - these are safe to keep in
+; zero page: NSF_REG7_SONG itself is a compile-time constant baked directly
+; into call_nsf_init/call_nsf_play (see RAMCODE below), deliberately NOT a
+; zero-page variable, because the ripped song code has no reserved zero-page
+; range of its own and can - and for at least one real NSF, does - write to
+; the same low addresses this player uses for its own bookkeeping. A
+; zero-page copy of NSF_REG7_SONG would be one frame's Play call away from
+; being clobbered by the song's own code and silently feeding the wrong bank
+; into $5FFF on the next call.
+nsf_init_a:        .res 1
+nsf_init_x:        .res 1
+nsf_init_y:        .res 1
 
 .segment "CODE"
 
@@ -90,6 +123,7 @@ clear_ram:
     inx
     bne clear_ram
 
+    jsr copy_ramcode
     jsr mapper31_init
 
     lda #$0F
@@ -137,31 +171,22 @@ clear_ram:
     sta $2001                ; rendering on - background only, no sprites (OAM
                                ; is never initialized, so leaving sprites
                                ; enabled draws garbage from power-on OAM state)
-    lda #$80
-    sta $2000                ; NMI on - NSF_PLAY_ADDR now runs once per frame
+                               ; NMI is never enabled - see the file header
+                               ; comment and call_nsf_init/call_nsf_play below.
 
+; Poll-driven main loop (see file header comment for why this isn't NMI-driven):
+; wait for vblank, run one frame of audio, then handle input. track_changed
+; (see next_track/prev_track) defers the actual track switch to here, in
+; forced blank, matching the original NMI-driven design's timing discipline -
 ; NSF_INIT_ADDR (game code, unknown/uncontrolled running time) and the PPU
-; writes in init_current_song must not run inside the NMI handler once
-; rendering is on: they could easily miss the ~2273-cycle vblank window and
-; corrupt the picture by writing mid-scanline. So NMI only ever sets
-; track_changed (see next_track/prev_track); the actual track switch happens
-; here, in forced blank, where there's no timing budget to miss.
-forever:
-    lda track_changed
-    beq forever
-    lda #$00
-    sta track_changed
-    lda #$00
-    sta $2001                ; forced blank for the duration of the switch
-    jsr init_current_song
-    jsr reset_scroll
-    lda #$0A
-    sta $2001                ; rendering back on
-    jmp forever
-.endproc
+; writes in init_current_song must not run mid-frame with rendering on, or
+; they could miss the ~2273-cycle vblank window and corrupt the picture by
+; writing mid-scanline.
+main_loop:
+    bit $2002
+    bpl main_loop
 
-.proc nmi_handler
-    jsr NSF_PLAY_ADDR
+    jsr call_nsf_play
     jsr read_controller
 
     lda controller_state
@@ -185,12 +210,91 @@ done_input:
     lda controller_state
     sta controller_prev
 
+    lda track_changed
+    beq main_loop
+    lda #$00
+    sta track_changed
+    lda #$00
+    sta $2001                ; forced blank for the duration of the switch
+    jsr init_current_song
+    jsr reset_scroll
+    lda #$0A
+    sta $2001                ; rendering back on
+    jmp main_loop
+.endproc
+
+; Unused - NMI stays permanently disabled (see the file header comment), but
+; the vector must still point somewhere valid rather than being left
+; dangling in case hardware/an emulator ever fires it unexpectedly.
+.proc nmi_handler
     rti
+.endproc
+
+; Copies RAMCODE (call_nsf_init/call_nsf_play below) from its ROM load
+; location into RAM, where it actually executes from - see mappers/mapper31.cfg
+; and README.md "Mapper 31: driver code must live at $F000". Must run before
+; the first call_nsf_init/call_nsf_play; safe to run anywhere in reset_handler
+; before that, since slot 7 still shows our own driver bank at reset (the one
+; guarantee Mapper 31 hardware makes at power-on) and RAMCODE's load location
+; lives in that same bank. Assumes __RAMCODE_SIZE__ fits in a byte - true for
+; the two small trampoline routines this holds.
+.proc copy_ramcode
+    ldx #0
+loop:
+    lda __RAMCODE_LOAD__,x
+    sta __RAMCODE_RUN__,x
+    inx
+    cpx #<__RAMCODE_SIZE__
+    bne loop
+    rts
 .endproc
 
 .proc irq_handler
     rti
 .endproc
+
+; RAMCODE: the Init/Play call trampoline. Must run from RAM (see
+; mappers/mapper31.cfg and copy_ramcode above), not from ROM, because both
+; routines temporarily bankswitch slot 7 ($F000-$FFFF) away from our own
+; driver bank to the song's own page (NSF_REG7_SONG) for the duration of the
+; JSR into NSF_INIT_ADDR/NSF_PLAY_ADDR - those addresses may themselves live
+; in that slot. If this trampoline's own code (and its RTS return address)
+; were also in that slot, returning from the call would fetch whatever the
+; song's page happens to hold at that offset instead of our own next
+; instruction. RAM is unaffected by PRG bankswitching, so it stays reachable
+; throughout the swap - see README.md "Mapper 31: driver code must live at
+; $F000".
+.segment "RAMCODE"
+
+; Calls NSF_INIT_ADDR with A/X/Y taken from nsf_init_a/x/y (init_current_song
+; stages these first, since this proc's own prologue needs A for the $5FFF
+; write and so can't accept the song-number argument directly in A).
+.export call_nsf_init
+.proc call_nsf_init
+    lda #NSF_REG7_SONG
+    sta $5FFF
+    lda nsf_init_a
+    ldx nsf_init_x
+    ldy nsf_init_y
+    jsr NSF_INIT_ADDR
+    lda #NSF_DRIVER_REG7
+    sta $5FFF
+    rts
+.endproc
+
+; Calls NSF_PLAY_ADDR (no arguments, per the NSF spec's Play calling
+; convention).
+.export call_nsf_play
+.proc call_nsf_play
+    lda #NSF_REG7_SONG
+    sta $5FFF
+    jsr NSF_PLAY_ADDR
+    lda #NSF_DRIVER_REG7
+    sta $5FFF
+    rts
+.endproc
+
+.segment "CODE"
 
 ; Standard controller 1 read (A, B, Select, Start, Up, Down, Left, Right,
 ; MSB first) into controller_state.
@@ -210,7 +314,7 @@ loop:
 .endproc
 
 ; Both procs below only touch current_song and track_changed - cheap and
-; fast, safe to call from inside the NMI handler. See "forever" in
+; fast, safe to call every frame from the main loop. See "main_loop" in
 ; reset_handler for why the actual switch (NSF_INIT_ADDR + redraw) is not
 ; done here.
 .proc next_track
@@ -238,15 +342,18 @@ store:
     rts
 .endproc
 
-; Calls NSF_INIT_ADDR for current_song (converting it to the zero-based
-; song number the NSF Init routine expects) and redraws the track number.
+; Calls NSF_INIT_ADDR (via the call_nsf_init trampoline, see RAMCODE below)
+; for current_song (converting it to the zero-based song number the NSF Init
+; routine expects) and redraws the track number.
 .proc init_current_song
     lda current_song
     sec
     sbc #1
-    ldx #$00                  ; region: 0 = NTSC
-    ldy #$00
-    jsr NSF_INIT_ADDR
+    sta nsf_init_a
+    lda #$00                  ; region: 0 = NTSC
+    sta nsf_init_x
+    sta nsf_init_y
+    jsr call_nsf_init
     jmp draw_track_number
 .endproc
 

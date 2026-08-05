@@ -16,7 +16,7 @@ Conversion has two halves:
    in the NSF header), generates a `ca65` assembly file that embeds the NSF binary
    blob and its metadata, and invokes the `cc65` toolchain (`ca65` + `ld65`) to
    assemble and link the final `.nes` image.
-2. **Player (ca65 / 6502 assembly)** — a small shared driver (NMI-driven playback
+2. **Player (ca65 / 6502 assembly)** — a small shared driver (poll-driven playback
    loop, controller input, menu/UI, font rendering) plus a per-mapper hardware
    abstraction layer (HAL) that knows how to program that specific mapper's bank
    registers.
@@ -36,9 +36,9 @@ why plain NSFs (2A03-only, no expansion audio) map onto it with zero translation
 Expansion-audio chips use their own, unrelated bankswitch register schemes, so
 each NSF is converted to a ROM using the mapper that matches its expansion chip:
 
-| Expansion chip     | NSF header bit | Target mapper      | Runtime bankswitch (V1) |
+| Expansion chip     | NSF header bit | Target mapper      | Runtime bankswitch |
 |---------------------|:--------------:|---------------------|--------------------------|
-| None (2A03 only)    | –              | 31 (NSF)            | Full for registers 0-6\* — native `$5FF8`-`$5FFF` |
+| None (2A03 only)    | –              | 31 (NSF)            | Full, dynamic, for registers 0-6\* — native `$5FF8`-`$5FFF`, PRG-ROM sized per NSF |
 | Konami VRC6         | 0              | 24 (VRC6a)          | Static (Init-time) only |
 | Konami VRC7         | 1              | 85 (VRC7)           | Static (Init-time) only |
 | Nintendo MMC5       | 3              | 5 (MMC5)            | Static (Init-time) only |
@@ -60,26 +60,92 @@ restriction.
 
 ### Mapper 31: driver code must live at $F000
 
-On power-on, Mapper 31 only guarantees one of its eight 4KB slots: $F000-$FFFF
-is wired to the last PRG bank before any code runs. The other seven slots
-($8000-$EFFF) are undefined hardware state until something writes their
-bank-select registers ($5FF8-$5FFE) — see `mappers/mapper31.s`.
+On power-on, Mapper 31 only guarantees one of its eight 4KB slots: register 7
+($5FFF, slot $F000-$FFFF) is initialized to the literal value `$FF` before
+any of our own code runs — *not* "whichever bank happens to be last in this
+particular ROM." $5FF8-$5FFE (slots $8000-$EFFF) are undefined hardware
+state until something writes them. This is a real, load-bearing hardware
+detail, not an implementation convenience: our RESET vector is fetched from
+$FFFC-$FFFD, physically inside slot 7, before RESET has had a chance to run
+a single instruction — so whatever bank the hardware's `$FF` default happens
+to resolve to, physically, *is* what the CPU boots into. If it isn't the
+player's own bank, RESET reads garbage and the CPU either locks up or starts
+executing whatever bytes happen to be there (verified directly: an earlier,
+un-power-of-two build of this ROM booted at `PC=$FFFF` into an illegal
+opcode read from unrelated NSF data, then crashed into a stray `BRK` on the
+next jump).
 
-That means our own reset/NMI/IRQ handlers cannot simply follow the NSF data in
-the linker output: if the CPU vectors point into a slot that hasn't been
-explicitly banked yet, RESET fetches a valid pointer (the vector table is
-itself in the guaranteed $F000 slot) but lands on whatever garbage happens to
-be mapped into the target slot — the CPU appears to boot but never executes
-our code. `mappers/mapper31.cfg` pins the `CODE` segment to start at `$F000`
-for exactly this reason, capping the NSF data segment at 28KB ($8000-$EFFF)
-until real per-song bankswitching exists.
+For `$FF` (255, all-ones in binary) to resolve to the player's own bank
+specifically, the *physical bank count* has to be a power of two: for any
+power-of-two bank count `N`, `255 mod N` and `255 AND (N-1)` are both
+`N - 1` (255's low bits are all 1s), so the hardware's default always lands
+on the last bank regardless of which of those two strategies a given
+implementation (real board or emulator) actually uses internally. For any
+non-power-of-two bank count, the two strategies disagree and neither is
+guaranteed to land on the last bank at all. See
+`Mapper31CfgGenerator.BankLayout` for this reasoning in code — it's why bank
+counts round up to the next power of two, not just to a 16KB (iNES
+PRG-ROM-unit) multiple.
 
-This means register 7 ($5FFF, slot $F000-$FFFF) is *always* the player's own
-page — `SongIncGenerator` overrides it unconditionally, discarding whatever
-value the NSF's own header specifies for that slot (verified against a real
-NSF that does use bankswitching, *Mission Impossible*, whose header asks for
-page 0 there). This is safe as long as the song's ripped code never actually
-reads meaningful data from $F000-$FFFF; V1 has no way to detect if it does.
+`mappers/mapper31.cfg` is generated per NSF (`NSF2NES.Core/Mapper31CfgGenerator.cs`,
+invoked from `Mapper31RomBuilder`), not hand-written, so it can size the ROM to
+the NSF being converted. It defines two PRG memory areas, written to the
+output file in this order: `PRG`, sized to however many 4KB banks the NSF's
+(padded) data needs, holding the raw `NSFDATA` blob only; and `LAST`, always
+exactly one 4KB bank anchored at the real run address `$F000`, holding `CODE`
++ `VECTORS`. Declaration order controls file order in `ld65`, so `LAST` always
+lands as the literal last bytes of the ROM — i.e. the physically last bank —
+regardless of how big `PRG` is. `PRG`'s declared `start` ($8000) is otherwise
+fictitious/unused (`NSFDATA` exports no symbols ld65 needs to resolve an
+address for), which is what lets it safely exceed the 16-bit address space;
+`LAST` is the one area whose addresses are real; see the comments at the top
+of the generated `.cfg` and `Mapper31CfgGenerator.BankLayout` for the bank
+math (rounds up to a power of two, floored at the original 32KB scaffold
+size).
+
+This means register 7 ($5FFF, slot $F000-$FFFF) is the player's own page
+*at rest* — `SongIncGenerator` bakes the ROM's actual last bank index into
+`nsf_bankswitch_init`'s eighth byte, discarding whatever value the NSF's own
+header specifies for that slot there. But some real NSFs keep their own
+Init/Play code physically in that slot (confirmed against *Monster in my
+Pocket*, whose header asks for page 9 there and whose `NSF_INIT_ADDR` itself
+resolves to `$FFA1` — squarely inside it), so unconditionally squatting on
+register 7 while calling into the song would jump into the player's own code
+instead of the song's. `core/main.s` handles this with a small trampoline
+(`call_nsf_init`/`call_nsf_play`, in a `RAMCODE` segment) that runs from RAM,
+not from ROM: it swaps register 7 to `NSF_REG7_SONG` (the header's real
+value, or the natural identity page for non-bankswitched NSFs) immediately
+before `JSR`-ing into `NSF_INIT_ADDR`/`NSF_PLAY_ADDR`, then swaps it back to
+`NSF_DRIVER_REG7` immediately after. Running this from RAM, rather than from
+the `CODE` segment in slot 7 itself, is what makes the swap-back safe: RAM is
+unaffected by PRG bankswitching, so the trampoline (and its `RTS` return
+address) stays reachable throughout, even while slot 7 is showing the song's
+page instead of the player's. This is also why NMI is never enabled and
+playback is polled instead (see "How it works") — an interrupt firing while
+slot 7 shows the song's page would vector through whatever's there, not the
+player's handler.
+
+`NSF_REG7_SONG`/`NSF_DRIVER_REG7` are compile-time constants baked directly
+into `call_nsf_init`/`call_nsf_play` as immediate operands (`lda #NSF_REG7_SONG`),
+deliberately *not* a zero-page variable the trampoline reads at runtime — the
+first version of this fix stored `NSF_REG7_SONG` in zero page and reset it on
+every Init call, which produced audibly uneven playback on *Monster in my
+Pocket*: the ripped song code has no reserved zero-page range of its own and
+was overwriting that same address as part of its own unrelated state,
+occasionally feeding a garbage bank into `$5FFF` on the next `Play` call.
+Zero page in general is shared, uncontrolled territory between the player and
+whatever game the NSF was ripped from — `core/main.s`'s own bookkeeping
+(`current_song`, `track_changed`, etc.) carries the same theoretical risk,
+just not one that happens to be audible the way a corrupted bankswitch
+register is.
+
+The residual risk this doesn't cover: if a song's own code rewrites register
+7 *itself* during a `Play` call (as opposed to merely needing it correctly
+mapped for that call), the trampoline has no way to observe that write and
+carries it forward — Mapper 31's bank-select registers are write-only, so it
+can't be read back either. In practice this is uncommon: register 7 usually
+holds the driver's own Init/Play code, and a song can't safely bankswitch
+away from the very page it's currently executing from.
 
 Bank numbering for bankswitched NSFs counts 4096-byte pages from the start of
 a *padded* data blob, not from the file's first real byte: `SongIncGenerator`
@@ -92,7 +158,7 @@ arbitrary (non-$8000) `LoadAddress` work at all.
 
 ```
 /nes_player               ca65 player sources
-  /core                   shared driver: entry point, NMI player loop, input, menu UI, font
+  /core                   shared driver: entry point, poll-driven player loop, input, menu UI, font
   /mappers                one HAL module (+ linker config) per target mapper (31, 24, 85, 5, 19, 69)
   /res                    UI/font tileset (CHR data)
   build.ps1               dev-time sanity build of the Mapper 31 scaffold
@@ -106,15 +172,19 @@ arbitrary (non-$8000) `LoadAddress` work at all.
 
 Only the Mapper 31 (plain 2A03) path works end-to-end: `nsf2nes convert`
 parses the NSF header, generates `nes_player/core/song.inc`
-(`NSF2NES.Core/SongIncGenerator.cs`), and invokes `ca65`/`ld65`
-(`NSF2NES.Core/Mapper31RomBuilder.cs`) to produce a `.nes` that's been
-verified to actually play in Mesen, including switching tracks: Start/Select
-on controller 1 advance/rewind through the NSF's songs (wrapping at
-`NSF_TOTAL_SONGS`) by re-calling `NSF_INIT_ADDR` — see `nmi_handler` in
-`core/main.s`. There's no on-screen UI yet (rendering stays off; no track
-list, title, or number is shown), so this is audio-only for now. `song.inc`
-is a build artifact now — gitignored, regenerated on every conversion, not
-hand-maintained. The other mapper HAL modules (`mappers/mapper24_vrc6.s`
+(`NSF2NES.Core/SongIncGenerator.cs`) and a matching `nes_player/mappers/mapper31.cfg`
+(`NSF2NES.Core/Mapper31CfgGenerator.cs`), and invokes `ca65`/`ld65`
+(`NSF2NES.Core/Mapper31RomBuilder.cs`) to produce a `.nes`. Small,
+non-bankswitched builds have been verified to actually play in Mesen,
+including switching tracks: Start/Select on controller 1 advance/rewind
+through the NSF's songs (wrapping at `NSF_TOTAL_SONGS`) by re-calling
+`NSF_INIT_ADDR` — see the poll-driven main loop and `call_nsf_init` in
+`core/main.s`. It shows the song/artist/copyright and current track number
+on screen; there's no selectable track *list* yet. `song.inc`
+and `mappers/mapper31.cfg` are both build artifacts now — gitignored,
+regenerated on every conversion (the latter by `NSF2NES.Core/Mapper31CfgGenerator.cs`,
+sized to the NSF being converted — see "Mapper 31: driver code must live at
+$F000"), not hand-maintained. The other mapper HAL modules (`mappers/mapper24_vrc6.s`
 etc.) are still empty placeholders that exist only to fix the file layout;
 `MapperSelector` picks the right mapper for them, but `NSF2NES.Cli` refuses
 to build for anything other than Mapper 31 so far.
@@ -148,14 +218,24 @@ below. The CLI shells out to the project-local `cc65/bin` (same lookup as
 
 ## Known limitations
 
-- The Mapper 31 target requires the NSF's data, plus load-address padding
-  (`LoadAddress AND $0FFF`, see "Mapper 31: driver code must live at $F000"),
-  to fit in 28KB. This is a real constraint: one of the three sample files in
-  `/NSF`, *Monster in my Pocket*, has ~40KB of data and is rejected by
-  `NSF2NES.Cli` with a clear error rather than a broken ROM. Supporting
-  larger PRG data needs real dynamic bankswitching (V2). The other two sample
-  files — including *Mission Impossible*, which both loads at a non-$8000
-  address and genuinely bankswitches — convert and play correctly.
+- The Mapper 31 target's PRG-ROM is sized per NSF (see "Mapper 31: driver
+  code must live at $F000"), so there's no fixed data-size ceiling in
+  practice — it scales up to the 256 x 4KB-bank (1MB) range a single
+  bankswitch register byte can address, far beyond any real-world NSF.
+  *Monster in my Pocket* (~40KB of data, previously rejected at the old fixed
+  28KB limit) now converts correctly, alongside the other sample files
+  including *Mission Impossible*, which both loads at a non-$8000 address and
+  genuinely bankswitches. *Monster in my Pocket* is also the case that
+  exercises the RAM trampoline (see "Mapper 31: driver code must live at
+  $F000") — its `NSF_INIT_ADDR` itself resolves to $FFA1, inside the
+  register-7 slot.
+- The RAM trampoline handles a song needing its own page correctly mapped
+  *during* an Init/Play call, but not a song that rewrites register 7 itself
+  mid-`Play` and expects that to persist — the trampoline unconditionally
+  restores the player's own page right after each call returns, and Mapper
+  31's bank-select registers can't be read back to detect such a write. See
+  "Mapper 31: driver code must live at $F000" for why this is expected to be
+  a narrow case in practice.
 - Dynamic (mid-playback) bankswitching is only fully supported on the plain
   2A03 / Mapper 31 target, because that is the one case where the NSF's own
   `$5FF8`-`$5FFF` convention is wired directly into real bank-select hardware.
@@ -176,12 +256,12 @@ below. The CLI shells out to the project-local `cc65/bin` (same lookup as
 ## Roadmap
 
 - **V1** — NSF 1.0/2.0 parsing ✅, mapper table above (Mapper 31 generation ✅,
-  others not implemented), static bankswitch ✅, track switching (Start/Select,
-  no UI) ✅, on-screen menu UI (track list, title/artist/copyright, current
-  track number) — not started.
-- **V2** — dynamic bankswitch translation for expansion-chip targets, larger
-  PRG data / real dynamic bankswitching on Mapper 31, NSFe metadata/playlists,
-  simple audio visualizer.
+  others not implemented), static bankswitch ✅, dynamic bankswitch / larger
+  PRG data on Mapper 31 ✅, track switching (Start/Select) ✅, on-screen "Now
+  Playing" display (title/artist/copyright, current track number) ✅,
+  selectable on-screen track list — not started.
+- **V2** — dynamic bankswitch translation for expansion-chip targets,
+  NSFe metadata/playlists, simple audio visualizer.
 
 ## Test assets
 

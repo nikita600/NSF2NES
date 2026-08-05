@@ -1,9 +1,10 @@
 # Builds the Mapper 31 player with ca65/ld65 - for asm-side dev/debugging
 # without going through the C# pipeline.
 #
-# Requires core/song.inc to already exist: either generate it by running
-# `nsf2nes convert` once (NSF2NES.Cli/Program.cs -> SongIncGenerator, see
-# README.md "Usage"), or write one by hand.
+# Requires core/song.inc and mappers/mapper31.cfg to already exist: both are
+# generated together by running `nsf2nes convert` once (NSF2NES.Cli/Program.cs
+# -> SongIncGenerator / Mapper31CfgGenerator, see README.md "Usage"), or write
+# them by hand.
 #
 # Toolchain lookup: uses the project-local cc65 install at ../cc65/bin if
 # present (see README.md "Toolchain setup"), otherwise falls back to

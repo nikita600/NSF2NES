@@ -84,22 +84,86 @@ public class SongIncGeneratorTests
     }
 
     [Fact]
-    public void Generate_ThrowsWhenNsfDataIsTooLarge()
+    public void Generate_UsesMinimumEightBankRomForSmallData()
     {
+        // Small NSFs still get the original 32KB (8-bank) floor, so register
+        // 7 stays 7 and existing small builds don't shrink/change.
         NsfHeader header = BuildHeader(bankswitchInit: new byte[8]);
 
-        Assert.Throws<NotSupportedException>(() => SongIncGenerator.Generate(
-            header, @"C:\songs\test.nsf", nsfDataLength: SongIncGenerator.MaxNsfDataLength + 1));
+        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100);
+
+        Assert.Contains("NSF_PRG_ROM_UNITS = 2", result);
     }
 
     [Fact]
-    public void Generate_ThrowsWhenPaddingPushesDataOverTheLimit()
+    public void Generate_GrowsDriverBankAndPrgRomUnitsForLargeData()
     {
-        // Data alone fits, but padding for this load address pushes it over.
-        NsfHeader header = BuildHeader(bankswitchInit: new byte[8], loadAddress: 0x8FFF);
+        // 40000 bytes of data needs 10 x 4KB banks; +1 for the driver = 11,
+        // rounded up to the next power of two = 16 banks (4 PRG-ROM units -
+        // see Mapper31CfgGenerator.BankLayout for why it's a power of two,
+        // not just a 16KB multiple), so the driver's own bank (register 7's
+        // value) is bank 15, not 7.
+        NsfHeader header = BuildHeader(bankswitchInit: new byte[8]);
+
+        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 40000);
+
+        Assert.Contains(".byte 0, 1, 2, 3, 4, 5, 6, 15", result);
+        Assert.Contains("NSF_PRG_ROM_UNITS = 4", result);
+    }
+
+    [Fact]
+    public void Generate_UsesIdentityPageSevenAsSongRegisterWhenNotBankswitched()
+    {
+        // Non-bankswitched NSFs still get a natural "page 7" for slot
+        // $F000-$FFFF - core/main.s's trampoline needs this in case Init/Play
+        // themselves fall in that range, even though nothing here is
+        // formally "bankswitched".
+        NsfHeader header = BuildHeader(bankswitchInit: new byte[8]);
+
+        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100);
+
+        Assert.Contains("NSF_REG7_SONG     = 7", result);
+        Assert.Contains("NSF_DRIVER_REG7   = 7", result);
+    }
+
+    [Fact]
+    public void Generate_UsesHeadersOwnRegisterSevenAsSongRegisterWhenBankswitched()
+    {
+        // The header's real register-7 value (2 here) is preserved as
+        // NSF_REG7_SONG for the RAM trampoline to swap in around Init/Play
+        // calls, even though nsf_bankswitch_init's own byte 7 is clobbered
+        // to the driver's page for the player's resting state.
+        byte[] table = [1, 0, 0, 0, 0, 0, 0, 2];
+        NsfHeader header = BuildHeader(bankswitchInit: table);
+
+        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100);
+
+        Assert.Contains("NSF_REG7_SONG     = 2", result);
+        Assert.Contains("NSF_DRIVER_REG7   = 7", result);
+    }
+
+    [Fact]
+    public void Generate_DriverRegisterSevenTracksTheGrownBankCount()
+    {
+        byte[] table = [1, 0, 0, 0, 0, 0, 0, 2];
+        NsfHeader header = BuildHeader(bankswitchInit: table);
+
+        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 40000);
+
+        Assert.Contains("NSF_REG7_SONG     = 2", result);
+        Assert.Contains("NSF_DRIVER_REG7   = 15", result);
+    }
+
+    [Fact]
+    public void Generate_ThrowsWhenBankCountExceedsRegisterRange()
+    {
+        // 256 banks of data alone already needs a 257th (driver) bank,
+        // rounding past the 256-bank ceiling a single byte register can
+        // address ($5FF8-$5FFF).
+        NsfHeader header = BuildHeader(bankswitchInit: new byte[8]);
 
         Assert.Throws<NotSupportedException>(() => SongIncGenerator.Generate(
-            header, @"C:\songs\test.nsf", nsfDataLength: SongIncGenerator.MaxNsfDataLength - 1));
+            header, @"C:\songs\test.nsf", nsfDataLength: 256 * 4096));
     }
 
     private static NsfHeader BuildHeader(byte[] bankswitchInit, ushort loadAddress = 0x8000) => new()

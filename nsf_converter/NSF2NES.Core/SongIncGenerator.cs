@@ -10,26 +10,6 @@ namespace NSF2NES.Core;
 public static class SongIncGenerator
 {
     /// <summary>
-    /// Physical page reserved for the player's own code/vectors - always
-    /// register 7 / $F000-$FFFF (mappers/mapper31.cfg pins CODE there), even
-    /// for NSFs whose own bankswitch table asks for something else in that
-    /// slot. Player code always wins that slot; see README.md "Mapper 31:
-    /// driver code must live at $F000" for why, and the residual risk this
-    /// carries for songs that expect to read real data from $F000-$FFFF.
-    /// </summary>
-    public const int DriverPageIndex = 7;
-
-    /// <summary>
-    /// Registers 0-6 (7 pages) are available for NSF data; register 7 is
-    /// always reserved for the player. This is also the practical ceiling
-    /// for a "static" (Init-time only) bankswitch NSF: if all of its data
-    /// (plus load-address padding, see PadLength) doesn't fit in 7 pages, it
-    /// must be dynamically re-bankswitching during playback, which V1
-    /// doesn't support - see README.md.
-    /// </summary>
-    public const int MaxNsfDataLength = DriverPageIndex * 0x1000;
-
-    /// <summary>
     /// Per the NSF spec, bank numbering counts 4096-byte pages from the
     /// start of the *padded* data blob, not from its first real byte: pad
     /// with (LoadAddress AND $0FFF) zero bytes first, so bank 0 lines up
@@ -47,21 +27,26 @@ public static class SongIncGenerator
     public static string Generate(NsfHeader header, string nsfAbsolutePath, long nsfDataLength)
     {
         int pad = PadLength(header.LoadAddress);
+        var layout = Mapper31CfgGenerator.BankLayout.Compute(pad, nsfDataLength);
+        byte driverPageIndex = checked((byte)layout.DriverBankIndex);
 
-        if (pad + nsfDataLength > MaxNsfDataLength)
-        {
-            throw new NotSupportedException(
-                $"NSF data is {nsfDataLength} bytes ({pad} bytes of load-address padding needed), " +
-                $"which exceeds the {MaxNsfDataLength}-byte Mapper 31 scaffold limit (no dynamic " +
-                "bankswitching support yet - see README.md).");
-        }
+        // The song's own, un-clobbered page for slot 7 ($F000-$FFFF): the
+        // header's own table when bankswitched, or the natural identity page
+        // (7) for a contiguous, non-bankswitched load. core/main.s's RAM
+        // trampoline (call_nsf_init/call_nsf_play) swaps this in for the
+        // duration of each Init/Play call, in case that song's own code
+        // (Init/Play routines included) actually lives in that slot - see
+        // README.md "Mapper 31: driver code must live at $F000".
+        byte songPageForReg7 = header.UsesBankswitching ? header.BankswitchInit[7] : (byte)7;
 
         // Registers 0-6 come from the NSF header verbatim when bankswitched,
         // or an identity mapping otherwise; register 7 is always overridden
-        // to DriverPageIndex, discarding whatever the header specified there.
+        // to the player's own (dynamically-sized) driver bank, discarding
+        // whatever the header specified there - see README.md "Mapper 31:
+        // driver code must live at $F000".
         byte[] bankswitchInit = header.UsesBankswitching
-            ? [.. header.BankswitchInit[..DriverPageIndex], DriverPageIndex]
-            : [0, 1, 2, 3, 4, 5, 6, DriverPageIndex];
+            ? [.. header.BankswitchInit[..7], driverPageIndex]
+            : [0, 1, 2, 3, 4, 5, 6, driverPageIndex];
 
         string incbinPath = nsfAbsolutePath.Replace('\\', '/');
 
@@ -73,6 +58,9 @@ public static class SongIncGenerator
         sb.AppendLine($"NSF_TOTAL_SONGS   = {header.TotalSongs}");
         sb.AppendLine($"NSF_INIT_ADDR     = ${header.InitAddress:X4}");
         sb.AppendLine($"NSF_PLAY_ADDR     = ${header.PlayAddress:X4}");
+        sb.AppendLine($"NSF_PRG_ROM_UNITS = {layout.PrgRomUnits}");
+        sb.AppendLine($"NSF_REG7_SONG     = {songPageForReg7}");
+        sb.AppendLine($"NSF_DRIVER_REG7   = {driverPageIndex}");
         sb.AppendLine();
         sb.AppendLine(".segment \"CODE\"");
         sb.AppendLine(".export nsf_bankswitch_init");

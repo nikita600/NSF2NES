@@ -14,6 +14,10 @@ public static class Mapper31RomBuilder
         string songInc = SongIncGenerator.Generate(header, nsfAbsolutePath, nsfDataLength);
         File.WriteAllText(Path.Combine(nesPlayerDir, "core", "song.inc"), songInc);
 
+        int pad = SongIncGenerator.PadLength(header.LoadAddress);
+        string cfg = Mapper31CfgGenerator.Generate(pad, nsfDataLength);
+        File.WriteAllText(Path.Combine(nesPlayerDir, "mappers", "mapper31.cfg"), cfg);
+
         string ca65 = RepoLayout.ResolveCc65Tool(repoRoot, "ca65");
         string ld65 = RepoLayout.ResolveCc65Tool(repoRoot, "ld65");
 

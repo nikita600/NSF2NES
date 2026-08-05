@@ -14,11 +14,12 @@
 ; mapping (0, 1, 2, ..., 7) as nsf_bankswitch_init, not the literal zeros.
 ;
 ; The eighth byte (register $5FFF, slot $F000-$FFFF) is always the player's
-; own page (see mappers/mapper31.cfg, CODE pinned at $F000), never whatever
-; the NSF header's own table says for that slot - see
-; NSF2NES.Core/SongIncGenerator.cs (DriverPageIndex). This is safe for
-; "static" NSFs that never read meaningful data from $F000-$FFFF, which is
-; all V1 supports; see core/song.inc.
+; own page - the true last physical bank of the ROM, whatever size it ends up
+; being (mappers/mapper31.cfg is generated per NSF by
+; NSF2NES.Core/Mapper31CfgGenerator.cs, CODE always pinned at $F000 in that
+; last bank) - never whatever the NSF header's own table says for that slot;
+; see NSF2NES.Core/SongIncGenerator.cs. This is safe for NSFs that never read
+; meaningful data from $F000-$FFFF; see core/song.inc.
 
 .export mapper31_init
 .import nsf_bankswitch_init

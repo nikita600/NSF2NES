@@ -86,5 +86,6 @@ nsf_converter/.idea/*
 ### Vendored cc65 toolchain (project-local install, see README.md)
 /cc65/
 
-### Generated per-NSF build fixture (written by NSF2NES.Cli, see README.md)
+### Generated per-NSF build fixtures (written by NSF2NES.Cli, see README.md)
 /nes_player/core/song.inc
+/nes_player/mappers/mapper31.cfg
