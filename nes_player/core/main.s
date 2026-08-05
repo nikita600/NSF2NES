@@ -99,25 +99,33 @@ nsf_init_y:        .res 1
 track_label: .byte "TRACK ", 0
 
 .proc reset_handler
+    ; Inline, not a jsr'd proc: SP is undefined on entry (hardware RESET
+    ; doesn't initialize it), and txs below is what defines it. A jsr here
+    ; would push its return address at whatever garbage SP currently holds,
+    ; then txs would immediately relocate SP to $FF out from under it - the
+    ; matching rts would then pop from $0100/$0101 (uninitialized RAM, not
+    ; yet cleared) instead of the real return address.
     sei
     cld
     ldx #$FF
     txs
 
-    lda #$00
-    sta $2000               ; NMI off
-    sta $2001               ; rendering off
+    jsr disable_rendering
 
     ; Wait for two vblanks so the PPU has stabilized. These $2002 reads also
-    ; reset the $2006/$2005 address-latch toggle - every $2006 write below,
-    ; here and in NMI, is a consistent hi/lo pair, so it never needs
-    ; resetting again after this.
-:   bit $2002
-    bpl :-
-:   bit $2002
-    bpl :-
+    ; reset the $2006/$2005 address-latch toggle - every $2006 write from
+    ; here on, including in NMI, is a consistent hi/lo pair, so it never
+    ; needs resetting again after this.
+    jsr wait_vblank
+    jsr wait_vblank
 
-    ; Clear CPU RAM ($0000-$07FF), including the zero page above.
+    ; Clears CPU RAM ($0000-$07FF), including the zero page above. Inline,
+    ; not a jsr'd proc: this loop's "clear $0100-$01FF" IS the CPU stack, and
+    ; at this point that page holds nothing but the 2-byte return address a
+    ; jsr here would have just pushed (SP is $FF, only just set by
+    ; init_stack) - the loop's own x=$FE/$FF iterations would zero that
+    ; return address out from under its own rts, sending execution into the
+    ; zeroed zero page instead of back here.
     lda #$00
     tax
 clear_ram:
@@ -135,15 +143,51 @@ clear_ram:
     jsr copy_ramcode
     jsr mapper31_init
 
-    lda #$0F
-    sta $4015                ; enable pulse 1/2, triangle, noise
-    lda #$40
-    sta $4017                ; disable APU frame IRQ
+    jsr init_apu
 
     jsr upload_font
     jsr setup_palette
     jsr clear_nametable
+    jsr print_song_info
 
+    jsr start_song
+    jsr reset_scroll
+
+    jsr enable_rendering
+
+    jmp main_loop
+.endproc
+
+; Turns off NMI and rendering. Needed before the vblank wait below runs -
+; NMI must be off since nmi_handler isn't ready to run yet (RAMCODE isn't
+; copied, current_song isn't set), and rendering must be off before any PPU
+; setup touches $2006/$2007.
+.proc disable_rendering
+    lda #$00
+    sta $2000
+    sta $2001
+    rts
+.endproc
+
+; Polls $2002 until the vblank flag (bit 7) is set.
+.proc wait_vblank
+:   bit $2002
+    bpl :-
+    rts
+.endproc
+
+.proc init_apu
+    lda #$0F
+    sta $4015                ; enable pulse 1/2, triangle, noise
+    lda #$40
+    sta $4017                ; disable APU frame IRQ
+    rts
+.endproc
+
+; Prints song name/artist/copyright - these never change at runtime, since
+; the NSF header only has one of each for the whole file (only the track
+; number, drawn separately by draw_track_number, changes on a track switch).
+.proc print_song_info
     lda #10
     ldx #TEXT_COL
     jsr ppu_goto
@@ -170,12 +214,17 @@ clear_ram:
     lda #>copyright_str
     sta str_ptr_hi
     jsr print_string
+    rts
+.endproc
 
+.proc start_song
     lda #NSF_STARTING_SONG
     sta current_song
     jsr init_current_song
-    jsr reset_scroll
+    rts
+.endproc
 
+.proc enable_rendering
     lda #$0A
     sta $2001                ; rendering on - background only, no sprites (OAM
                                ; is never initialized, so leaving sprites
@@ -183,18 +232,26 @@ clear_ram:
     lda #$80
     sta $2000                ; NMI on - NSF_PLAY_ADDR now runs once per frame
                                ; via nmi_handler, see the file header comment.
+    rts
+.endproc
 
-; Main loop only reacts to track_changed (set by next_track/prev_track,
-; called from nmi_handler below - see there for why controller reading and
+; Only reacts to track_changed (set by next_track/prev_track, called from
+; nmi_handler below - see there for why controller reading and
 ; edge-detection moved back into NMI). The actual switch is deferred to
-; here, in forced blank, rather than done from nmi_handler directly:
-; NSF_INIT_ADDR (game code, unknown/uncontrolled running time) and the PPU
-; writes in init_current_song must not run inside an NMI handler with
-; rendering on, or they could miss the ~2273-cycle vblank window and
+; handle_track_switch, called from here rather than done from nmi_handler
+; directly: NSF_INIT_ADDR (game code, unknown/uncontrolled running time) and
+; the PPU writes in init_current_song must not run inside an NMI handler
+; with rendering on, or they could miss the ~2273-cycle vblank window and
 ; corrupt the picture by writing mid-scanline - see git history.
-main_loop:
+.proc main_loop
+loop:
     lda track_changed
-    beq main_loop
+    beq loop
+    jsr handle_track_switch
+    jmp loop
+.endproc
+
+.proc handle_track_switch
     lda #$00
     sta track_changed
 
@@ -207,11 +264,8 @@ main_loop:
     sta $2001                ; forced blank for the duration of the switch
     jsr init_current_song
     jsr reset_scroll
-    lda #$0A
-    sta $2001                ; rendering back on
-    lda #$80
-    sta $2000                ; NMI back on
-    jmp main_loop
+    jsr enable_rendering
+    rts
 .endproc
 
 ; Hardware only auto-saves/restores PC and the status flags across an
@@ -237,25 +291,9 @@ main_loop:
 
     jsr call_nsf_play
     jsr read_controller
+    jsr check_start_button
+    jsr check_select_button
 
-    lda controller_state
-    and #BTN_START
-    beq check_select
-    lda controller_prev
-    and #BTN_START
-    bne check_select
-    jsr next_track
-
-check_select:
-    lda controller_state
-    and #BTN_SELECT
-    beq done_input
-    lda controller_prev
-    and #BTN_SELECT
-    bne done_input
-    jsr prev_track
-
-done_input:
     lda controller_state
     sta controller_prev
 
@@ -266,6 +304,30 @@ done_input:
     pla
 
     rti
+.endproc
+
+.proc check_start_button
+    lda controller_state
+    and #BTN_START
+    beq done
+    lda controller_prev
+    and #BTN_START
+    bne done
+    jsr next_track
+done:
+    rts
+.endproc
+
+.proc check_select_button
+    lda controller_state
+    and #BTN_SELECT
+    beq done
+    lda controller_prev
+    and #BTN_SELECT
+    bne done
+    jsr prev_track
+done:
+    rts
 .endproc
 
 ; Copies RAMCODE (call_nsf_init/call_nsf_play below) from its ROM load
@@ -378,9 +440,8 @@ loop:
 .endproc
 
 ; Both procs below only touch current_song and track_changed - cheap and
-; fast, safe to call every frame from nmi_handler. See "main_loop" in
-; reset_handler for why the actual switch (NSF_INIT_ADDR + redraw) is not
-; done here.
+; fast, safe to call every frame from nmi_handler. See "main_loop" above for
+; why the actual switch (NSF_INIT_ADDR + redraw) is not done here.
 .proc next_track
     ldy current_song
     iny
@@ -433,6 +494,22 @@ store:
     jsr print_string
 
     lda current_song
+    jsr print_decimal
+
+    lda #'/'
+    jsr ascii_to_tile
+    sta $2007
+
+    lda #NSF_TOTAL_SONGS
+    jsr print_decimal
+
+    rts
+.endproc
+
+; Converts A (0-255) to decimal and prints it at the PPU address already set
+; via ppu_goto - the hundreds digit is skipped when zero, matching how
+; draw_track_number's "current/total" pair should look (no leading zero).
+.proc print_decimal
     jsr byte_to_decimal
     lda dec100
     cmp #'0'
@@ -446,26 +523,6 @@ no_hundreds:
     lda dec1
     jsr ascii_to_tile
     sta $2007
-
-    lda #'/'
-    jsr ascii_to_tile
-    sta $2007
-
-    lda #NSF_TOTAL_SONGS
-    jsr byte_to_decimal
-    lda dec100
-    cmp #'0'
-    beq no_hundreds2
-    jsr ascii_to_tile
-    sta $2007
-no_hundreds2:
-    lda dec10
-    jsr ascii_to_tile
-    sta $2007
-    lda dec1
-    jsr ascii_to_tile
-    sta $2007
-
     rts
 .endproc
 
