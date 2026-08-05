@@ -16,7 +16,7 @@ Conversion has two halves:
    in the NSF header), generates a `ca65` assembly file that embeds the NSF binary
    blob and its metadata, and invokes the `cc65` toolchain (`ca65` + `ld65`) to
    assemble and link the final `.nes` image.
-2. **Player (ca65 / 6502 assembly)** — a small shared driver (poll-driven playback
+2. **Player (ca65 / 6502 assembly)** — a small shared driver (NMI-driven playback
    loop, controller input, menu/UI, font rendering) plus a per-mapper hardware
    abstraction layer (HAL) that knows how to program that specific mapper's bank
    registers.
@@ -113,17 +113,44 @@ resolves to `$FFA1` — squarely inside it), so unconditionally squatting on
 register 7 while calling into the song would jump into the player's own code
 instead of the song's. `core/main.s` handles this with a small trampoline
 (`call_nsf_init`/`call_nsf_play`, in a `RAMCODE` segment) that runs from RAM,
-not from ROM: it swaps register 7 to `NSF_REG7_SONG` (the header's real
-value, or the natural identity page for non-bankswitched NSFs) immediately
-before `JSR`-ing into `NSF_INIT_ADDR`/`NSF_PLAY_ADDR`, then swaps it back to
+not from ROM: `call_nsf_init` swaps register 7 to `NSF_REG7_SONG` (the
+header's real value, or the natural identity page for non-bankswitched NSFs)
+immediately before `JSR`-ing into `NSF_INIT_ADDR`, then swaps it back to
 `NSF_DRIVER_REG7` immediately after. Running this from RAM, rather than from
 the `CODE` segment in slot 7 itself, is what makes the swap-back safe: RAM is
 unaffected by PRG bankswitching, so the trampoline (and its `RTS` return
 address) stays reachable throughout, even while slot 7 is showing the song's
-page instead of the player's. This is also why NMI is never enabled and
-playback is polled instead (see "How it works") — an interrupt firing while
+page instead of the player's.
+
+Playback is NMI-driven (`nmi_handler` calls `call_nsf_play` once per vblank -
+see "How it works"), not polled: an earlier version of this fix kept NMI
+permanently disabled and polled `$2002` for vblank from the main loop
+instead, specifically to sidestep the hazard above (an NMI firing while
 slot 7 shows the song's page would vector through whatever's there, not the
-player's handler.
+player's handler) - but some NSF sound engines were written expecting a
+hardware-precise, once-per-vblank call, and driving `Play` from a software
+poll loop instead measurably dragged the tempo on a real bankswitching NSF.
+NMI is safe to re-enable because `call_nsf_play` is self-contained (it can't
+be preempted by *another* NMI, since the hardware won't re-fire the same
+line while already inside a handler) - the actual hazard was always specific
+to `call_nsf_init`, which runs from the main loop, *not* NMI, whenever a
+track switch happens. `init_current_song` disables NMI around that call and
+re-enables it afterward for exactly this reason.
+
+`call_nsf_play` only does the same pre-swap when `NSF_PLAY_ADDR` *itself*
+needs it (`NSF_PLAY_NEEDS_REG7_SWAP`, computed in `SongIncGenerator.cs` from
+whether `PlayAddress` falls in `$F000-$FFFF`) - for *Monster in my Pocket*,
+it doesn't ($809E). Unconditionally forcing register 7 back to its Init-time
+value before every `Play` call, the same way `call_nsf_init` does for Init,
+was an earlier version of this fix and a real bug: Mapper 31 already lets a
+song dynamically re-bankswitch registers 0-6 between `Play` calls with zero
+help from the player (see "Target mapper selection" above), and forcing
+register 7 back every frame fought that same freedom whenever a song relied
+on it, audibly dragging the tempo on *Monster in my Pocket* since its own
+code progresses through banked data across `Play` calls. `call_nsf_play`
+always restores `NSF_DRIVER_REG7` *after* the call regardless (so the
+player's own code has its bank back), it just doesn't force
+`NSF_REG7_SONG` *before* the call unless Play's own entry point requires it.
 
 `NSF_REG7_SONG`/`NSF_DRIVER_REG7` are compile-time constants baked directly
 into `call_nsf_init`/`call_nsf_play` as immediate operands (`lda #NSF_REG7_SONG`),
@@ -139,13 +166,16 @@ whatever game the NSF was ripped from — `core/main.s`'s own bookkeeping
 just not one that happens to be audible the way a corrupted bankswitch
 register is.
 
-The residual risk this doesn't cover: if a song's own code rewrites register
-7 *itself* during a `Play` call (as opposed to merely needing it correctly
-mapped for that call), the trampoline has no way to observe that write and
-carries it forward — Mapper 31's bank-select registers are write-only, so it
-can't be read back either. In practice this is uncommon: register 7 usually
-holds the driver's own Init/Play code, and a song can't safely bankswitch
-away from the very page it's currently executing from.
+The residual risk this doesn't cover is narrower than it used to be, and only
+applies when `NSF_PLAY_NEEDS_REG7_SWAP` is set (Play's own entry point is
+itself in the driver slot): if the song's own code *also* rewrites register 7
+further during that same `Play` call, expecting the new value to persist
+into the *next* `Play` call, the trampoline has no way to observe that write
+and forces it back to `NSF_REG7_SONG` regardless - Mapper 31's bank-select
+registers are write-only, so it can't be read back either. This is
+uncommon in practice: it would require a song whose Play routine both starts
+*and* needs to keep dynamically re-bankswitching from within the one slot the
+player also depends on for its own code residency.
 
 Bank numbering for bankswitched NSFs counts 4096-byte pages from the start of
 a *padded* data blob, not from the file's first real byte: `SongIncGenerator`
@@ -158,7 +188,7 @@ arbitrary (non-$8000) `LoadAddress` work at all.
 
 ```
 /nes_player               ca65 player sources
-  /core                   shared driver: entry point, poll-driven player loop, input, menu UI, font
+  /core                   shared driver: entry point, NMI-driven player loop, input, menu UI, font
   /mappers                one HAL module (+ linker config) per target mapper (31, 24, 85, 5, 19, 69)
   /res                    UI/font tileset (CHR data)
   build.ps1               dev-time sanity build of the Mapper 31 scaffold
@@ -178,7 +208,7 @@ parses the NSF header, generates `nes_player/core/song.inc`
 non-bankswitched builds have been verified to actually play in Mesen,
 including switching tracks: Start/Select on controller 1 advance/rewind
 through the NSF's songs (wrapping at `NSF_TOTAL_SONGS`) by re-calling
-`NSF_INIT_ADDR` — see the poll-driven main loop and `call_nsf_init` in
+`NSF_INIT_ADDR` — see `nmi_handler`/`init_current_song` and `call_nsf_init` in
 `core/main.s`. It shows the song/artist/copyright and current track number
 on screen; there's no selectable track *list* yet. `song.inc`
 and `mappers/mapper31.cfg` are both build artifacts now — gitignored,

@@ -166,14 +166,39 @@ public class SongIncGeneratorTests
             header, @"C:\songs\test.nsf", nsfDataLength: 256 * 4096));
     }
 
-    private static NsfHeader BuildHeader(byte[] bankswitchInit, ushort loadAddress = 0x8000) => new()
+    [Fact]
+    public void Generate_SkipsPlaySideRegisterSevenSwapWhenPlayIsOutsideTheDriverSlot()
+    {
+        // NSF_PLAY_ADDR ($8000, from BuildHeader) is not in $F000-$FFFF, so
+        // call_nsf_play should leave register 7 alone (native passthrough,
+        // like registers 0-6) rather than resetting it every frame and
+        // fighting any dynamic bankswitching the song does itself.
+        NsfHeader header = BuildHeader(bankswitchInit: new byte[8]);
+
+        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100);
+
+        Assert.Contains("NSF_PLAY_NEEDS_REG7_SWAP = 0", result);
+    }
+
+    [Fact]
+    public void Generate_RequiresPlaySideRegisterSevenSwapWhenPlayIsInsideTheDriverSlot()
+    {
+        NsfHeader header = BuildHeader(bankswitchInit: new byte[8], playAddress: 0xF800);
+
+        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100);
+
+        Assert.Contains("NSF_PLAY_NEEDS_REG7_SWAP = 1", result);
+    }
+
+    private static NsfHeader BuildHeader(
+        byte[] bankswitchInit, ushort loadAddress = 0x8000, ushort playAddress = 0x8000) => new()
     {
         Version = 1,
         TotalSongs = 1,
         StartingSong = 1,
         LoadAddress = loadAddress,
         InitAddress = 0x8003,
-        PlayAddress = 0x8000,
+        PlayAddress = playAddress,
         SongName = "Test",
         Artist = "Test",
         Copyright = "Test",

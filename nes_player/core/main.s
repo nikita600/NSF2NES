@@ -2,24 +2,29 @@
 ; audio) target.
 ;
 ; Boots into a static "Now Playing" screen (song name / artist / copyright /
-; track number) and plays NSF_STARTING_SONG via poll-driven (not NMI-driven -
-; see below) calls to NSF_PLAY_ADDR. Start/Select on controller 1 switch to
-; the next/previous track (wrapping at NSF_TOTAL_SONGS), re-calling
-; NSF_INIT_ADDR and redrawing the track number - song name/artist/copyright
-; never change, since the NSF header only has one of each for the whole
-; file. See README.md "How it works".
+; track number) and plays NSF_STARTING_SONG via NMI-driven calls to
+; NSF_PLAY_ADDR - real NSF sound engines were written expecting a
+; hardware-precise, once-per-vblank call, and calling Play from a software
+; poll loop instead measurably dragged the tempo on a real bankswitching NSF
+; (some Play routines' own pacing logic assumes the NMI-exact cadence).
+; Start/Select on controller 1 switch to the next/previous track (wrapping
+; at NSF_TOTAL_SONGS), re-calling NSF_INIT_ADDR and redrawing the track
+; number - song name/artist/copyright never change, since the NSF header
+; only has one of each for the whole file. See README.md "How it works".
 ;
-; Playback is driven by a busy-wait loop polling $2002 for vblank, not by the
-; NMI vector, and NMI stays permanently disabled. This is required, not just
-; a style choice: NSF_INIT_ADDR/NSF_PLAY_ADDR may themselves live inside
-; $F000-$FFFF (verified against a real NSF that does, *Monster in my
-; Pocket*), the same CPU slot our own code and vector table occupy. Calling
-; them means temporarily bankswitching that slot away from our own driver
-; bank to the song's own page - see call_nsf_init/call_nsf_play below and
-; README.md "Mapper 31: driver code must live at $F000". If NMI could fire
-; during that window, it would vector through whatever's currently in that
-; slot (the song's own code, not our handler) and crash; polling instead of
-; interrupting sidesteps that entirely.
+; NSF_INIT_ADDR/NSF_PLAY_ADDR may themselves live inside $F000-$FFFF
+; (verified against a real NSF that does, *Monster in my Pocket*), the same
+; CPU slot our own code and vector table occupy - calling them means
+; temporarily bankswitching that slot away from our own driver bank to the
+; song's own page (see call_nsf_init/call_nsf_play below and README.md
+; "Mapper 31: driver code must live at $F000"). Since NMI now drives Play,
+; nmi_handler doing that swap itself is safe on its own (NMI can't preempt
+; itself), but init_current_song's call to call_nsf_init - triggered from
+; the main loop on a track switch, not from NMI - explicitly disables NMI
+; around it: without that, an NMI firing mid-swap would vector through
+; whatever's currently in that slot (the song's own code, not our handler)
+; and crash, which is exactly what motivated the polling-only design this
+; replaces.
 ;
 ; Known cosmetic issue: switching tracks causes a brief one-frame screen
 ; tear, since the redraw below runs in forced blank triggered from the main
@@ -171,22 +176,19 @@ clear_ram:
     sta $2001                ; rendering on - background only, no sprites (OAM
                                ; is never initialized, so leaving sprites
                                ; enabled draws garbage from power-on OAM state)
-                               ; NMI is never enabled - see the file header
-                               ; comment and call_nsf_init/call_nsf_play below.
+    lda #$80
+    sta $2000                ; NMI on - NSF_PLAY_ADDR now runs once per frame
+                               ; via nmi_handler, see the file header comment.
 
-; Poll-driven main loop (see file header comment for why this isn't NMI-driven):
-; wait for vblank, run one frame of audio, then handle input. track_changed
-; (see next_track/prev_track) defers the actual track switch to here, in
-; forced blank, matching the original NMI-driven design's timing discipline -
-; NSF_INIT_ADDR (game code, unknown/uncontrolled running time) and the PPU
-; writes in init_current_song must not run mid-frame with rendering on, or
-; they could miss the ~2273-cycle vblank window and corrupt the picture by
-; writing mid-scanline.
+; Free-running input loop: read the controller and handle track switches.
+; Not vblank-gated - Play no longer runs here (nmi_handler drives it now), so
+; there's no per-frame cadence this loop itself needs to keep. track_changed
+; (see next_track/prev_track) defers the actual switch to here, in forced
+; blank: NSF_INIT_ADDR (game code, unknown/uncontrolled running time) and the
+; PPU writes in init_current_song must not run mid-frame with rendering on,
+; or they could miss the ~2273-cycle vblank window and corrupt the picture
+; by writing mid-scanline.
 main_loop:
-    bit $2002
-    bpl main_loop
-
-    jsr call_nsf_play
     jsr read_controller
 
     lda controller_state
@@ -214,19 +216,49 @@ done_input:
     beq main_loop
     lda #$00
     sta track_changed
+
+    lda #$00
+    sta $2000                ; NMI off - init_current_song's call_nsf_init
+                               ; does its own register-7 swap (see RAMCODE
+                               ; below); an NMI (Play) firing mid-swap would
+                               ; vector through the song's page, not ours.
     lda #$00
     sta $2001                ; forced blank for the duration of the switch
     jsr init_current_song
     jsr reset_scroll
     lda #$0A
     sta $2001                ; rendering back on
+    lda #$80
+    sta $2000                ; NMI back on
     jmp main_loop
 .endproc
 
-; Unused - NMI stays permanently disabled (see the file header comment), but
-; the vector must still point somewhere valid rather than being left
-; dangling in case hardware/an emulator ever fires it unexpectedly.
+; Hardware only auto-saves/restores PC and the status flags across an
+; interrupt - A/X/Y are NOT preserved, so NMI must save them itself: unlike
+; the old NMI handler (which owned all controller-reading/button logic
+; itself, atomically, with nothing else touching A/X/Y across an NMI
+; boundary), main_loop now spends most of its time mid-sequence through
+; multi-instruction A-register logic (lda controller_state / and #BTN_START
+; / beq ...), and call_nsf_play/NSF_PLAY_ADDR freely clobber A/X/Y. Without
+; this save/restore, an NMI landing mid-sequence corrupts whatever the
+; interrupted code was about to branch on - confirmed to cause spurious
+; track changes (main_loop misreading clobbered A as a real Start/Select
+; press).
 .proc nmi_handler
+    pha
+    txa
+    pha
+    tya
+    pha
+
+    jsr call_nsf_play
+
+    pla
+    tay
+    pla
+    tax
+    pla
+
     rti
 .endproc
 
@@ -283,16 +315,27 @@ loop:
 .endproc
 
 ; Calls NSF_PLAY_ADDR (no arguments, per the NSF spec's Play calling
-; convention).
+; convention). Only pre-swaps register 7 to NSF_REG7_SONG when Play's own
+; entry point needs it (NSF_PLAY_NEEDS_REG7_SWAP, see SongIncGenerator.cs) -
+; otherwise register 7 is left exactly as the song's own code last set it,
+; the same "native passthrough" dynamic bankswitching registers 0-6 already
+; get, so a song that dynamically re-banks register 7 between Play calls
+; isn't fought every frame.
+;
+; Not a .proc: ca65's .if can't see a file-scope "=" constant from inside a
+; .proc's nested scope ("Constant expression expected"), so this uses a
+; plain label instead - no local labels here that would need proc scoping
+; anyway.
 .export call_nsf_play
-.proc call_nsf_play
+call_nsf_play:
+.if NSF_PLAY_NEEDS_REG7_SWAP
     lda #NSF_REG7_SONG
     sta $5FFF
+.endif
     jsr NSF_PLAY_ADDR
     lda #NSF_DRIVER_REG7
     sta $5FFF
     rts
-.endproc
 
 .segment "CODE"
 

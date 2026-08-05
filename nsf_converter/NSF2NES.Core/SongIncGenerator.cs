@@ -39,6 +39,21 @@ public static class SongIncGenerator
         // README.md "Mapper 31: driver code must live at $F000".
         byte songPageForReg7 = header.UsesBankswitching ? header.BankswitchInit[7] : (byte)7;
 
+        // Init always resets register 7 to the header's declared starting
+        // value (see nsf_bankswitch_init below), matching the NSF spec's own
+        // Init-time convention - so call_nsf_init always swaps it in. Play is
+        // called every frame, though, and Mapper 31 already lets a song
+        // dynamically re-bankswitch registers 0-6 between Play calls with no
+        // help from the player (see README.md "Target mapper selection");
+        // forcing register 7 back to its Init-time value before every single
+        // Play call would undo that same freedom for register 7 specifically
+        // whenever a song relies on it, fighting the song's own progression
+        // instead of leaving it alone. So call_nsf_play only pre-swaps
+        // register 7 when Play's own entry point is itself in that slot -
+        // otherwise it's left exactly as the song's own code last set it,
+        // same as registers 0-6.
+        bool playEntersDriverSlot = header.PlayAddress >= 0xF000;
+
         // Registers 0-6 come from the NSF header verbatim when bankswitched,
         // or an identity mapping otherwise; register 7 is always overridden
         // to the player's own (dynamically-sized) driver bank, discarding
@@ -61,6 +76,7 @@ public static class SongIncGenerator
         sb.AppendLine($"NSF_PRG_ROM_UNITS = {layout.PrgRomUnits}");
         sb.AppendLine($"NSF_REG7_SONG     = {songPageForReg7}");
         sb.AppendLine($"NSF_DRIVER_REG7   = {driverPageIndex}");
+        sb.AppendLine($"NSF_PLAY_NEEDS_REG7_SWAP = {(playEntersDriverSlot ? 1 : 0)}");
         sb.AppendLine();
         sb.AppendLine(".segment \"CODE\"");
         sb.AppendLine(".export nsf_bankswitch_init");
