@@ -11,7 +11,7 @@ TEXT_COL  = 2
 .importzp nsf_init_a, nsf_init_x, nsf_init_y
 .importzp NSF_STARTING_SONG, NSF_TOTAL_SONGS
 .import song_name_str, artist_str, copyright_str
-.import ppu_goto, print_string, ascii_to_tile, enable_rendering
+.import ppu_goto, print_string, ascii_to_tile, enable_rendering, wait_vblank
 .import set_ppu_ctrl
 .import print_decimal
 .import call_nsf_init
@@ -97,6 +97,20 @@ track_label: .byte "TRACK ", 0
 ; Calls NSF_INIT_ADDR (via the call_nsf_init trampoline, see main.s's
 ; RAMCODE) for current_song (converting it to the zero-based song number the
 ; NSF Init routine expects) and redraws the track number.
+;
+; Waits for a real vblank edge (wait_vblank, ppu.s) before drawing, rather
+; than drawing immediately: draw_track_number's own set_vram_addr calls
+; force PPUMASK off right before writing, but if that happens mid-scanline
+; (main_loop isn't vblank-synced on its own - it only gets here whenever
+; NSF_INIT_ADDR happens to finish), the PPU can still be partway through
+; rendering the current frame with its internal address register pointed at
+; wherever we're about to write, producing a one-frame tear/scroll jump
+; before the next frame's normal resync fixes it. Catching the vblank edge
+; here first - safe to poll for, unlike inside nmi_handler (see main.s's
+; file header comment and set_vram_addr in ppu.s), since main_loop isn't
+; bound by NMI's shared vblank-cycle budget - means PPUMASK only ever goes
+; low right as the real blanking period starts, so there's no frame left to
+; tear.
 .proc init_current_song
     lda current_song
     sec
@@ -106,6 +120,7 @@ track_label: .byte "TRACK ", 0
     sta nsf_init_x
     sta nsf_init_y
     jsr call_nsf_init
+    jsr wait_vblank
     jmp draw_track_number
 .endproc
 

@@ -30,28 +30,31 @@
 ; and crash, which is exactly what motivated the polling-only design this
 ; replaces.
 ;
-; Switching tracks visibly glitches for a frame (the picture jumps, then
-; self-corrects) because the redraw (draw_track_number, called from
-; init_current_song) runs from main_loop, asynchronously to vblank: toggling
-; PPUMASK off/on outside vblank means the PPU can be mid-scanline when
-; rendering resumes, so it renders the rest of that scanline using whatever
-; raw VRAM address the redraw last left in the PPU's internal address
-; register, instead of the real scroll position - see set_vram_addr (ppu.s)
-; for the mitigation (PPUSCROLL is reasserted before PPUMASK comes back on)
-; and why it doesn't fully eliminate this. Moving the redraw into nmi_handler
-; instead, vblank-synced, was tried and reverted: it briefly worked, until it
-; didn't - nmi_handler's real budget is ~2273 cycles *shared* with
-; call_nsf_play, and call_nsf_play is arbitrary ripped audio-driver code
-; whose own cost is unknown and uncontrolled, so there's no way to guarantee
-; draw_track_number's few hundred extra cycles still fit. When they didn't,
-; PPUDATA writes spilled into active rendering and corrupted CHR-RAM instead
-; of just tearing - worse than the tear it was meant to fix. A version of
-; this also once froze the whole player solid: set_vram_addr unconditionally
-; wrote PPUCTRL there, which cleared NMI-enable (bit 7) mid-NMI, so NMI never
-; fired again after the first switch. Both are exactly the class of bug the
-; git history already warned this approach risks - see set_vram_addr (ppu.s)
-; and handle_track_switch (song.s) for where the (much narrower, but real)
-; async-tear tradeoff is made deliberately instead.
+; Switching tracks used to visibly tear/jump for a frame: the redraw
+; (draw_track_number) forces PPUMASK off right before it writes PPUADDR/
+; PPUDATA (see set_vram_addr, ppu.s), but main_loop only gets there whenever
+; NSF_INIT_ADDR happens to finish - not synced to vblank - so the PPU could
+; still be mid-scanline, rendering the rest of that scanline from whatever
+; raw VRAM address the redraw just pointed PPUDATA at instead of the real
+; scroll position, until the next frame's normal resync fixed it. Fixed by
+; having init_current_song (song.s) wait for a real vblank edge
+; (wait_vblank, ppu.s) right before drawing, so PPUMASK only ever goes low
+; exactly as blanking starts - safe to poll for from here, unlike from
+; nmi_handler (see below).
+;
+; Doing the redraw itself from nmi_handler, vblank-synced by construction,
+; was tried instead and reverted - twice. nmi_handler's real time budget is
+; ~2273 cycles *shared* with call_nsf_play, and call_nsf_play is arbitrary
+; ripped audio-driver code whose own cost is unknown and uncontrolled, so
+; there's no way to guarantee draw_track_number's few hundred extra cycles
+; still fit on top of it. When they didn't, PPUDATA writes spilled into
+; active rendering and corrupted CHR-RAM instead of just tearing - worse
+; than the tear it was meant to fix. A version of this also froze the whole
+; player solid: set_vram_addr unconditionally wrote PPUCTRL, which cleared
+; NMI-enable (bit 7) mid-NMI, so NMI never fired again after the first
+; switch. Both are exactly the class of bug the git history already warned
+; this approach risks - see set_vram_addr (ppu.s) and handle_track_switch
+; (song.s) for the vblank-polling approach that avoids it.
 ;
 ; Split by domain across nes_player/core: this file owns the boot sequence,
 ; NMI dispatch, and the RAMCODE Init/Play trampoline. The trampoline stays
