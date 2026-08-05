@@ -3,57 +3,117 @@
 ; boot sequence and README.md "How it works".
 
 .include "../res/font.inc"
+.include "ppu_regs.inc"
 
 .importzp str_ptr_lo, str_ptr_hi, nt_lo, nt_hi
 
-.export disable_rendering, wait_vblank, enable_rendering, reset_scroll
+.export disable_rendering, wait_vblank, enable_rendering
 .export ppu_goto, print_string, ascii_to_tile
 .export upload_font, setup_palette, clear_nametable
+.export set_ppu_ctrl
 
-.segment "CODE"
+; Sets PPUCTRL ($2000) to A - notably bit 7 (NMI enable, see
+; disable_rendering/enable_rendering/song.s's handle_track_switch) and bit 4
+; (background pattern table); nothing here ever varies any bit besides NMI
+; enable, so callers just pass the full desired byte.
+.proc set_ppu_ctrl
+    sta PPUCTRL
+    rts
+.endproc
 
 ; Turns off NMI and rendering. Needed before reset_handler's vblank wait
 ; runs - NMI must be off since nmi_handler isn't ready to run yet (RAMCODE
 ; isn't copied, current_song isn't set), and rendering must be off before
-; any PPU setup touches $2006/$2007.
+; any PPU setup touches PPUADDR/PPUDATA.
 .proc disable_rendering
     lda #$00
-    sta $2000
-    sta $2001
+    jsr set_ppu_ctrl
+    sta PPUMASK
     rts
 .endproc
 
-; Polls $2002 until the vblank flag (bit 7) is set.
+; Polls PPUSTATUS until the vblank flag (bit 7) is set.
 .proc wait_vblank
-:   bit $2002
+:   bit PPUSTATUS
     bpl :-
     rts
 .endproc
 
 .proc enable_rendering
     lda #$0A
-    sta $2001                ; rendering on - background only, no sprites (OAM
+    sta PPUMASK               ; rendering on - background only, no sprites (OAM
                                ; is never initialized, so leaving sprites
                                ; enabled draws garbage from power-on OAM state)
     lda #$80
-    sta $2000                ; NMI on - NSF_PLAY_ADDR now runs once per frame
+    jsr set_ppu_ctrl          ; NMI on - NSF_PLAY_ADDR now runs once per frame
                                ; via nmi_handler (main.s) - see its file
                                ; header comment.
     rts
 .endproc
 
-; $2005 (scroll) and $2006 (VRAM address) share the same internal PPU
-; latches: whatever address ppu_goto last set becomes the scroll position
-; once rendering starts, unless this runs afterwards to reset it to (0,0).
-; Must be called after all $2006/$2007 use and before enabling rendering.
-.proc reset_scroll
+; Sets the PPU VRAM address (via PPUADDR) to A (high byte) : X (low byte),
+; then writes PPUSCROLL=(0,0). Per NESDev
+; (https://www.nesdev.org/wiki/PPU_scrolling), PPUADDR shares its internal
+; write latch ("t") with PPUSCROLL: a PPUADDR write leaves t holding a raw
+; VRAM address - which decodes, under PPUSCROLL's coarse-X/Y and fine-X/Y
+; bit-field interpretation of that same register, to "scrolled to wherever
+; we just pointed PPUDATA" instead of (0,0) - and it stays that way until
+; something reasserts it. Rendering's own periodic t->v resyncs (dot 257 /
+; dots 280-304, while enabled) would then pick that up, which is what a
+; stray PPUADDR write with nothing reasserted after it turns into a visible
+; scroll jump once rendering resumes. Reasserting (0,0) here, right after
+; PPUADDR, is what prevents that.
+;
+; Does NOT also write PPUCTRL: an earlier version did, to cover PPUCTRL's
+; own nametable-select bits (also part of "t") the same way - redundant
+; here, since those bits are already correct without it (every PPUADDR
+; write in this file targets nametable 0, so t's nametable-select bits are
+; already 0 as a side effect of the raw address itself; PPUSCROLL's writes
+; above don't touch them). That PPUCTRL write was also actively dangerous:
+; a version of this codebase briefly called set_vram_addr (via
+; draw_track_number) from inside nmi_handler, and unconditionally writing
+; PPUCTRL=$00 there cleared bit 7 (NMI enable) mid-NMI - after that rti, NMI
+; never fired again, freezing the whole player on the first track switch.
+; That's also why this proc must NEVER be called from inside nmi_handler at
+; all (see set_ppu_ctrl above and README.md): draw_track_number runs from
+; main_loop instead specifically because its running time isn't bounded by
+; NMI's ~2273-cycle vblank budget, which call_nsf_play (also unbounded -
+; it's arbitrary ripped audio code) may already be spending most of.
+;
+; (0,0) is hardcoded, deliberately not read back from a cached "last
+; requested" value in zero page: a cache living in zero page across a
+; call_nsf_init/call_nsf_play call isn't safe here - the ripped NSF's own
+; code has no reserved zero-page range of its own and can, and sometimes
+; does, write to whatever low addresses this player uses for its own
+; bookkeeping (see nsf_init_a/x/y in main.s for the same issue). An earlier
+; version of this cached the value instead; NSF_INIT_ADDR clobbering that
+; cache between being written and being replayed here is what caused a
+; track-switch scroll jump before that.
+;
+; Also forces PPUMASK off first: this is the one gateway every PPUADDR/
+; PPUDATA write in this file goes through (callers always set the address
+; here, then write PPUDATA in a loop right after), and those writes corrupt
+; the picture if they land mid-scanline while actively rendering. Making
+; that safe here, once, means callers (draw_track_number in particular)
+; don't have to blank the whole track switch, just the brief moment they
+; actually touch VRAM - see handle_track_switch (song.s). NOT applied to
+; set_ppu_ctrl: enable_rendering calls set_ppu_ctrl to turn NMI on right
+; after turning PPUMASK on, and forcing PPUMASK off in there too would
+; immediately undo that.
+.proc set_vram_addr
+    pha                        ; save the hi byte - about to clobber A
     lda #$00
-    sta $2005
-    sta $2005
+    sta PPUMASK
+    pla
+    sta PPUADDR
+    stx PPUADDR
+    lda #$00
+    sta PPUSCROLL
+    sta PPUSCROLL
     rts
 .endproc
 
-; Sets the PPU address (via $2006) to nametable row A, column X.
+; Sets the PPU address (via PPUADDR) to nametable row A, column X.
 .proc ppu_goto
     sta nt_lo
     lda #$00
@@ -72,12 +132,14 @@
     adc #$00
     sta nt_hi
 
-    lda nt_hi                  ; nt += $2000 (base's low byte is 0)
+    lda nt_hi                  ; nt += nametable 0's base VRAM address $2000
+                               ; (not to be confused with PPUCTRL, the
+                               ; CPU-side register at the same number -
+                               ; base's low byte is 0)
     clc
     adc #$20
-    sta $2006
-    lda nt_lo
-    sta $2006
+    ldx nt_lo
+    jsr set_vram_addr
     rts
 .endproc
 
@@ -90,7 +152,7 @@ loop:
     lda (str_ptr_lo),y
     beq done
     jsr ascii_to_tile
-    sta $2007
+    sta PPUDATA
     iny
     bne loop
 done:
@@ -125,9 +187,8 @@ unsupported:
 ; it must be uploaded by the CPU before anything is visible.
 .proc upload_font
     lda #$00
-    sta $2006
-    lda #$00
-    sta $2006
+    ldx #$00
+    jsr set_vram_addr
 
     lda #<font_chr
     sta str_ptr_lo
@@ -138,7 +199,7 @@ unsupported:
     ldy #0
 page_loop:
     lda (str_ptr_lo),y
-    sta $2007
+    sta PPUDATA
     iny
     bne page_loop
     inc str_ptr_hi
@@ -152,18 +213,17 @@ page_loop:
 ; unused - the font is monochrome and nothing else is drawn.
 .proc setup_palette
     lda #$3F
-    sta $2006
-    lda #$00
-    sta $2006
+    ldx #$00
+    jsr set_vram_addr
 
     lda #$0F
-    sta $2007
+    sta PPUDATA
     lda #$30
-    sta $2007
+    sta PPUDATA
     lda #$30
-    sta $2007
+    sta PPUDATA
     lda #$30
-    sta $2007
+    sta PPUDATA
     rts
 .endproc
 
@@ -172,15 +232,14 @@ page_loop:
 ; are the desired blank state, so one plain fill covers both.
 .proc clear_nametable
     lda #$20
-    sta $2006
-    lda #$00
-    sta $2006
+    ldx #$00
+    jsr set_vram_addr
 
     lda #$00
     ldx #4
     ldy #0
 page_loop:
-    sta $2007
+    sta PPUDATA
     iny
     bne page_loop
     dex

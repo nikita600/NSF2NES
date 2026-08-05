@@ -1,6 +1,8 @@
 ; Decimal-conversion domain: byte-to-ASCII-digits formatting for the track
-; counter (see song.s draw_track_number). ascii_to_tile/$2007 come from
+; counter (see song.s draw_track_number). ascii_to_tile/PPUDATA come from
 ; ppu.s.
+
+.include "ppu_regs.inc"
 
 .importzp dec100, dec10, dec1
 .import ascii_to_tile
@@ -18,14 +20,14 @@
     cmp #'0'
     beq no_hundreds
     jsr ascii_to_tile
-    sta $2007
+    sta PPUDATA
 no_hundreds:
     lda dec10
     jsr ascii_to_tile
-    sta $2007
+    sta PPUDATA
     lda dec1
     jsr ascii_to_tile
-    sta $2007
+    sta PPUDATA
     rts
 .endproc
 

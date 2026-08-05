@@ -1,14 +1,18 @@
 ; Song/track-display domain: song metadata + track counter drawing, and the
 ; deferred track-switch step main_loop (main.s) calls into.
 
+.include "ppu_regs.inc"
+
 TRACK_ROW = 17
 TEXT_COL  = 2
 
-.importzp current_song, track_changed, str_ptr_lo, str_ptr_hi
+.importzp current_song, track_changed
+.importzp str_ptr_lo, str_ptr_hi
 .importzp nsf_init_a, nsf_init_x, nsf_init_y
 .importzp NSF_STARTING_SONG, NSF_TOTAL_SONGS
 .import song_name_str, artist_str, copyright_str
-.import ppu_goto, print_string, reset_scroll, enable_rendering, ascii_to_tile
+.import ppu_goto, print_string, ascii_to_tile, enable_rendering
+.import set_ppu_ctrl
 .import print_decimal
 .import call_nsf_init
 
@@ -59,24 +63,33 @@ track_label: .byte "TRACK ", 0
 .endproc
 
 ; Called from main_loop (main.s) when track_changed is set. NSF_INIT_ADDR
-; (game code, unknown/uncontrolled running time) and the PPU writes in
-; init_current_song must not run inside an NMI handler with rendering on, or
-; they could miss the ~2273-cycle vblank window and corrupt the picture by
-; writing mid-scanline - see git history - so main_loop defers this here
-; instead of doing it straight from nmi_handler.
+; (game code, unknown/uncontrolled running time) must not run inside an NMI
+; handler - see set_ppu_ctrl below - so main_loop defers this here instead
+; of doing it straight from nmi_handler. The redraw (draw_track_number,
+; called from init_current_song) is deliberately also done here, not from
+; nmi_handler: it was tried there once, vblank-synced, and reverted - see
+; main.s's file header comment and set_vram_addr (ppu.s) for why nmi_handler
+; can't safely take on more PPU work than it already has.
+;
+; Deliberately does NOT force PPUMASK off up front for the whole call:
+; NSF_INIT_ADDR never touches PPU registers, so the screen just keeps
+; showing the previous track's frame, unchanged, for however long it runs -
+; no need to blank for that. Only draw_track_number's PPU writes (via
+; ppu_goto -> set_vram_addr, see ppu.s) need rendering off, and
+; set_vram_addr already forces that itself, right before it needs to -
+; keeping the actually-blanked window down to draw_track_number's handful of
+; tile writes instead of NSF_INIT_ADDR's unbounded running time is what
+; keeps the switch from tearing for more than a frame.
 .proc handle_track_switch
     lda #$00
     sta track_changed
 
     lda #$00
-    sta $2000                ; NMI off - init_current_song's call_nsf_init
+    jsr set_ppu_ctrl          ; NMI off - init_current_song's call_nsf_init
                                ; does its own register-7 swap (see main.s's
                                ; RAMCODE); an NMI (Play) firing mid-swap would
                                ; vector through the song's page, not ours.
-    lda #$00
-    sta $2001                ; forced blank for the duration of the switch
     jsr init_current_song
-    jsr reset_scroll
     jsr enable_rendering
     rts
 .endproc
@@ -112,7 +125,7 @@ track_label: .byte "TRACK ", 0
 
     lda #'/'
     jsr ascii_to_tile
-    sta $2007
+    sta PPUDATA
 
     lda #NSF_TOTAL_SONGS
     jsr print_decimal

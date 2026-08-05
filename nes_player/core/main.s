@@ -30,11 +30,28 @@
 ; and crash, which is exactly what motivated the polling-only design this
 ; replaces.
 ;
-; Known cosmetic issue: switching tracks causes a brief one-frame screen
-; tear, since the redraw runs in forced blank triggered from the main loop
-; (not vblank-synced). Fixing that without reintroducing worse PPU
-; corruption (writing from NMI overran the vblank budget - see git history)
-; needs more care than a quick pass; leaving it for now.
+; Switching tracks visibly glitches for a frame (the picture jumps, then
+; self-corrects) because the redraw (draw_track_number, called from
+; init_current_song) runs from main_loop, asynchronously to vblank: toggling
+; PPUMASK off/on outside vblank means the PPU can be mid-scanline when
+; rendering resumes, so it renders the rest of that scanline using whatever
+; raw VRAM address the redraw last left in the PPU's internal address
+; register, instead of the real scroll position - see set_vram_addr (ppu.s)
+; for the mitigation (PPUSCROLL is reasserted before PPUMASK comes back on)
+; and why it doesn't fully eliminate this. Moving the redraw into nmi_handler
+; instead, vblank-synced, was tried and reverted: it briefly worked, until it
+; didn't - nmi_handler's real budget is ~2273 cycles *shared* with
+; call_nsf_play, and call_nsf_play is arbitrary ripped audio-driver code
+; whose own cost is unknown and uncontrolled, so there's no way to guarantee
+; draw_track_number's few hundred extra cycles still fit. When they didn't,
+; PPUDATA writes spilled into active rendering and corrupted CHR-RAM instead
+; of just tearing - worse than the tear it was meant to fix. A version of
+; this also once froze the whole player solid: set_vram_addr unconditionally
+; wrote PPUCTRL there, which cleared NMI-enable (bit 7) mid-NMI, so NMI never
+; fired again after the first switch. Both are exactly the class of bug the
+; git history already warned this approach risks - see set_vram_addr (ppu.s)
+; and handle_track_switch (song.s) for where the (much narrower, but real)
+; async-tear tradeoff is made deliberately instead.
 ;
 ; Split by domain across nes_player/core: this file owns the boot sequence,
 ; NMI dispatch, and the RAMCODE Init/Play trampoline. The trampoline stays
@@ -54,7 +71,7 @@
 
 .import __RAMCODE_LOAD__, __RAMCODE_RUN__, __RAMCODE_SIZE__
 
-.import disable_rendering, wait_vblank, enable_rendering, reset_scroll
+.import disable_rendering, wait_vblank, enable_rendering
 .import upload_font, setup_palette, clear_nametable
 .import init_apu
 .import print_song_info, start_song, handle_track_switch
@@ -140,10 +157,10 @@ nsf_init_y:        .res 1
 
     jsr disable_rendering
 
-    ; Wait for two vblanks so the PPU has stabilized. These $2002 reads also
-    ; reset the $2006/$2005 address-latch toggle - every $2006 write from
-    ; here on, including in NMI, is a consistent hi/lo pair, so it never
-    ; needs resetting again after this.
+    ; Wait for two vblanks so the PPU has stabilized. These PPUSTATUS reads
+    ; also reset the PPUADDR/PPUSCROLL address-latch toggle - every PPUADDR
+    ; write from here on, including in NMI, is a consistent hi/lo pair, so it
+    ; never needs resetting again after this.
     jsr wait_vblank
     jsr wait_vblank
 
@@ -179,7 +196,6 @@ clear_ram:
     jsr print_song_info
 
     jsr start_song
-    jsr reset_scroll
 
     jsr enable_rendering
 
@@ -213,6 +229,13 @@ loop:
 ; game's own engine expected to be driven (once per vblank) and removes the
 ; free-running loop entirely - main_loop now only reacts to the
 ; track_changed flag next_track/prev_track (input.s) set here.
+;
+; Deliberately does no PPU work of any kind (beyond what call_nsf_play's
+; ripped audio code might do on its own): nmi_handler's real time budget is
+; the ~2273-cycle vblank window *shared* with call_nsf_play, whose own cost
+; is unknown/uncontrolled (arbitrary ripped code) - see set_vram_addr
+; (ppu.s) and handle_track_switch (song.s) for why the track-number redraw
+; runs from main_loop instead, not here.
 .proc nmi_handler
     pha
     txa
