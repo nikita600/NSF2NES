@@ -24,13 +24,18 @@ public static class Mapper31RomBuilder
         string objDir = Path.Combine(nesPlayerDir, "obj");
         Directory.CreateDirectory(objDir);
 
-        ProcessRunner.Run(ca65, ["core/main.s", "-o", "obj/main.o"], nesPlayerDir);
+        string[] coreSources = ["main", "apu", "ppu", "decimal", "input", "song"];
+        foreach (string name in coreSources)
+        {
+            ProcessRunner.Run(ca65, [$"core/{name}.s", "-o", $"obj/{name}.o"], nesPlayerDir);
+        }
         ProcessRunner.Run(ca65, ["mappers/mapper31.s", "-o", "obj/mapper31.o"], nesPlayerDir);
         ProcessRunner.Run(ca65, ["res/font.s", "-o", "obj/font.o"], nesPlayerDir);
+
+        string[] objFiles = [.. coreSources.Select(name => $"obj/{name}.o"), "obj/mapper31.o", "obj/font.o"];
         ProcessRunner.Run(
             ld65,
-            ["-C", "mappers/mapper31.cfg", "-o", "nes_player.nes",
-                "obj/main.o", "obj/mapper31.o", "obj/font.o"],
+            ["-C", "mappers/mapper31.cfg", "-o", "nes_player.nes", .. objFiles],
             nesPlayerDir);
 
         File.Copy(Path.Combine(nesPlayerDir, "nes_player.nes"), outputPath, overwrite: true);
