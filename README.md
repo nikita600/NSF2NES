@@ -247,8 +247,10 @@ non-bankswitched builds have been verified to actually play in Mesen,
 including switching tracks: Start/Select on controller 1 advance/rewind
 through the NSF's songs (wrapping at `NSF_TOTAL_SONGS`) by re-calling
 `NSF_INIT_ADDR` — see `nmi_handler`/`init_current_song` and `call_nsf_init` in
-`core/main.s`. It shows the song/artist/copyright and current track number
-on screen; there's no selectable track *list* yet. `song.inc`,
+`core/main.s`. It shows the song/artist/copyright, current track number, and
+an elapsed-time-on-track counter (`mm:ss`, resets on track switch — see
+`song.s`'s `draw_timer`/`init_current_song` and `main.s`'s `nmi_handler`) on
+screen; there's no selectable track *list* yet. `song.inc`,
 `mappers/mapper31.cfg`, `res/image.inc`, and `res/image.s` are all build
 artifacts now — gitignored, regenerated on every conversion
 (`mapper31.cfg` by `NSF2NES.Core/Mapper31CfgGenerator.cs`, sized to the NSF

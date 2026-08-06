@@ -77,7 +77,7 @@
 .import disable_rendering, wait_vblank, enable_rendering
 .import upload_font, setup_palette, clear_nametable, upload_image
 .import init_apu
-.import print_song_info, start_song, handle_track_switch
+.import print_song_info, start_song, handle_track_switch, draw_timer
 .import read_controller, check_start_button, check_select_button
 
 ; NSF_STARTING_SONG/NSF_TOTAL_SONGS and the song metadata strings come from
@@ -143,11 +143,21 @@ nsf_init_y:        .res 1
 ; meaningful once boot finishes.
 image_row:         .res 1
 
+; Elapsed-time-on-current-track counter, ticked once per real vblank in
+; nmi_handler below - see there for why it's frame-counted rather than timed
+; any other way, and song.s (draw_timer/init_current_song) for how it's
+; drawn and reset on track switches.
+timer_frames:      .res 1  ; 0-59, rolls into timer_seconds
+timer_seconds:     .res 1  ; 0-59, rolls into timer_minutes
+timer_minutes:     .res 1
+timer_changed:     .res 1  ; set by nmi_handler once a second, consumed by main_loop - same pattern as track_changed
+
 .exportzp current_song, track_changed, controller_state, controller_prev
 .exportzp str_ptr_lo, str_ptr_hi, nt_lo, nt_hi
 .exportzp dec100, dec10, dec1
 .exportzp nsf_init_a, nsf_init_x, nsf_init_y
 .exportzp image_row
+.exportzp timer_frames, timer_seconds, timer_minutes, timer_changed
 
 .segment "CODE"
 
@@ -211,16 +221,29 @@ clear_ram:
     jmp main_loop
 .endproc
 
-; Only reacts to track_changed (set by next_track/prev_track in input.s,
-; called from nmi_handler below - see there for why controller reading and
-; edge-detection moved back into NMI). The actual switch is deferred to
-; handle_track_switch (song.s), called from here rather than done from
-; nmi_handler directly - see handle_track_switch for why.
+; Reacts to two flags nmi_handler (below) sets: track_changed (set by
+; next_track/prev_track in input.s - see there for why controller reading and
+; edge-detection moved back into NMI) and timer_changed (set once a real
+; second has elapsed). Both the actual track switch (handle_track_switch,
+; song.s) and the timer redraw (draw_timer, song.s) need PPU writes gated on
+; a fresh vblank edge - see set_vram_addr (ppu.s) and handle_track_switch for
+; why that can't happen from inside nmi_handler itself. Track switches take
+; priority when both are pending in the same pass, but that's incidental
+; (handle_track_switch's own wait_vblank + call_nsf_init already takes long
+; enough that the timer's up-to-1-second slack is never actually visible).
 .proc main_loop
 loop:
     lda track_changed
-    beq loop
+    beq check_timer
     jsr handle_track_switch
+    jmp loop
+check_timer:
+    lda timer_changed
+    beq loop
+    lda #$00
+    sta timer_changed
+    jsr wait_vblank
+    jsr draw_timer
     jmp loop
 .endproc
 
@@ -259,6 +282,32 @@ loop:
 
     lda controller_state
     sta controller_prev
+
+    ; Timer tick: counts real vblanks, not any hardware clock - NTSC runs
+    ; ~60.0988 Hz, not exactly 60, so this drifts a few seconds an hour, which
+    ; is fine for an on-screen "time played" display and matches how this
+    ; kind of counter is conventionally done on NES. Only touches PPU-facing
+    ; state indirectly (timer_changed, consumed by main_loop) - never writes
+    ; PPU registers itself, so it's safe here despite nmi_handler's own
+    ; "no PPU work" rule above (that rule is about the shared vblank-cycle
+    ; budget with call_nsf_play and about VRAM writes specifically).
+    inc timer_frames
+    lda timer_frames
+    cmp #60
+    bne timer_tick_done
+    lda #$00
+    sta timer_frames
+    inc timer_seconds
+    lda timer_seconds
+    cmp #60
+    bne timer_second_ticked
+    lda #$00
+    sta timer_seconds
+    inc timer_minutes
+timer_second_ticked:
+    lda #$01
+    sta timer_changed
+timer_tick_done:
 
     pla
     tay

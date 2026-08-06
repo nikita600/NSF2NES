@@ -5,10 +5,13 @@
 
 TRACK_ROW = 17
 TEXT_COL  = 2
+TIMER_ROW = TRACK_ROW + 2 ; leaves one blank row, same spacing as the
+                          ; song/artist/copyright block above (rows 10/12/14)
 
 .importzp current_song, track_changed
 .importzp str_ptr_lo, str_ptr_hi
 .importzp nsf_init_a, nsf_init_x, nsf_init_y
+.importzp timer_frames, timer_seconds, timer_minutes
 .importzp NSF_STARTING_SONG, NSF_TOTAL_SONGS
 .import song_name_str, artist_str, copyright_str
 .import ppu_goto, print_string, ascii_to_tile, enable_rendering, wait_vblank
@@ -16,11 +19,12 @@ TEXT_COL  = 2
 .import print_decimal
 .import call_nsf_init
 
-.export print_song_info, start_song, handle_track_switch
+.export print_song_info, start_song, handle_track_switch, draw_timer
 
 .segment "CODE"
 
 track_label: .byte "TRACK ", 0
+timer_label: .byte "TIME ", 0
 
 ; Prints song name/artist/copyright - these never change at runtime, since
 ; the NSF header only has one of each for the whole file (only the track
@@ -96,7 +100,9 @@ track_label: .byte "TRACK ", 0
 
 ; Calls NSF_INIT_ADDR (via the call_nsf_init trampoline, see main.s's
 ; RAMCODE) for current_song (converting it to the zero-based song number the
-; NSF Init routine expects) and redraws the track number.
+; NSF Init routine expects), resets the elapsed-time counter (timer_frames/
+; seconds/minutes, main.s) for the new track, and redraws both the track
+; number and the timer.
 ;
 ; Waits for a real vblank edge (wait_vblank, ppu.s) before drawing, rather
 ; than drawing immediately: draw_track_number's own set_vram_addr calls
@@ -110,7 +116,9 @@ track_label: .byte "TRACK ", 0
 ; file header comment and set_vram_addr in ppu.s), since main_loop isn't
 ; bound by NMI's shared vblank-cycle budget - means PPUMASK only ever goes
 ; low right as the real blanking period starts, so there's no frame left to
-; tear.
+; tear. One wait covers both redraws below - each is a handful of tile
+; writes, together still far short of a frame, so there's no need to
+; re-sync between them.
 .proc init_current_song
     lda current_song
     sec
@@ -121,7 +129,14 @@ track_label: .byte "TRACK ", 0
     sta nsf_init_y
     jsr call_nsf_init
     jsr wait_vblank
-    jmp draw_track_number
+
+    lda #$00
+    sta timer_frames
+    sta timer_seconds
+    sta timer_minutes
+
+    jsr draw_track_number
+    jmp draw_timer
 .endproc
 
 .proc draw_track_number
@@ -143,6 +158,35 @@ track_label: .byte "TRACK ", 0
     sta PPUDATA
 
     lda #NSF_TOTAL_SONGS
+    jsr print_decimal
+
+    rts
+.endproc
+
+; Draws the "TIME mm:ss" elapsed-on-this-track counter (TIMER_ROW above).
+; Called both right after a track switch (init_current_song, already past
+; its own wait_vblank) and once a second from main_loop (main.s) - callers
+; are responsible for their own vblank sync, same convention as
+; draw_track_number.
+.proc draw_timer
+    lda #TIMER_ROW
+    ldx #TEXT_COL
+    jsr ppu_goto
+
+    lda #<timer_label
+    sta str_ptr_lo
+    lda #>timer_label
+    sta str_ptr_hi
+    jsr print_string
+
+    lda timer_minutes
+    jsr print_decimal
+
+    lda #':'
+    jsr ascii_to_tile
+    sta PPUDATA
+
+    lda timer_seconds
     jsr print_decimal
 
     rts
