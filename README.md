@@ -294,12 +294,14 @@ below. The CLI shells out to the project-local `cc65/bin` (same lookup as
 
 ### Menu artwork (`--image`)
 
-`--image <picture.png>` bakes a 64x64 PNG into the ROM as background tiles,
-shown in the top-right corner of the on-screen menu (rows 0-7, columns
-24-31 of the 32x30 nametable — see `core/ppu.s`'s `IMAGE_ROW`/`IMAGE_COL`).
-That corner was picked deliberately: the song/artist/copyright/track text
-(`core/song.s`) occupies rows 10-19 starting at column 2, so the image never
-collides with it regardless of how long the NSF header's text fields are.
+`--image <picture.png>` bakes a 64x64 PNG into the ROM as background+sprite
+tiles, shown on the right side of the on-screen menu, vertically centered
+(rows 12-19, columns 20-27 of the 32x30 nametable — see `core/ppu.s`'s
+`IMAGE_ROW`/`IMAGE_COL`). That row range overlaps the artist/copyright/track
+text rows (`core/song.s`: rows 12, 14, 17, starting at column 2) — safe as
+long as those NSF header fields don't run past column 19, but unlike a
+top/bottom-edge placement it isn't collision-proof against arbitrarily long
+header text.
 
 Conversion goes through `NSF2NES.Nes2Bpp` (the nes2bpp PNG-to-CHR tool,
 `nsf_converter/NSF2NES.Nes2Bpp`, ported into this solution as a library) via

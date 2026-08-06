@@ -9,11 +9,12 @@ namespace NSF2NES.Core;
 /// <c>nes_player/core/ppu.s</c> (<c>upload_image</c>) uploads at boot -
 /// see README.md "How it works" and Mapper31RomBuilder.
 ///
-/// The image is placed in the top-right corner of the screen (rows 0-7,
-/// columns 24-31 - see IMAGE_ROW/IMAGE_COL below and in ppu.s), entirely
-/// outside the rows core/song.s uses for song/artist/copyright/track text
-/// (rows 10-19), so it never collides with NSF header text regardless of how
-/// long that text is.
+/// The image is placed on the right side, vertically centered (rows 12-19,
+/// columns 20-27 - see IMAGE_ROW/IMAGE_COL below and in ppu.s). This
+/// overlaps the rows core/song.s uses for artist/copyright/track text (12,
+/// 14, 17 - TEXT_COL=2), just at different columns (2-19 vs 20-27), so it's
+/// only collision-free as long as those NSF header fields don't run past
+/// column 19.
 ///
 /// Converted via <see cref="NSF2NES.Nes2Bpp.Converter"/> (the nes2bpp
 /// PNG-to-CHR tool, ported into this solution as a library) in its normal
@@ -33,9 +34,9 @@ public static class ImageIncGenerator
     public const int ImageTilesW = 8;
     public const int ImageTilesH = 8;
 
-    /// <summary>Screen position (in tiles) - must match IMAGE_ROW/IMAGE_COL in core/ppu.s exactly (sprite OAM coordinates are computed here in C#, not derived at assembly time).</summary>
-    public const int ImageRow = 0;
-    public const int ImageCol = 24;
+    /// <summary>Screen position (in tiles) - must match IMAGE_ROW/IMAGE_COL in core/ppu.s exactly (sprite OAM coordinates are computed here in C#, not derived at assembly time). ImageRow must stay a multiple of 4 - see the matching comment on IMAGE_ROW in ppu.s for why.</summary>
+    public const int ImageRow = 12;
+    public const int ImageCol = 20;
 
     /// <summary>
     /// Pattern table tiles 0-63 are the font (see res/font.inc FONT_SIZE),

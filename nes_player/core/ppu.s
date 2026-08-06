@@ -14,12 +14,24 @@
 .export set_ppu_ctrl
 
 ; Screen position (in tiles) of the optional --image PNG (see
-; NSF2NES.Core/ImageIncGenerator.cs) - top-right corner, rows 0-7. Chosen to
-; sit entirely outside the rows song.s uses for song/artist/copyright/track
-; text (10-19), so it never collides with NSF header text no matter how long
-; that text is.
-IMAGE_ROW = 0
-IMAGE_COL = 24
+; NSF2NES.Core/ImageIncGenerator.cs) - right side, vertically centered on the
+; 30-row screen (rows 12-19). Both must stay multiples of 4: the
+; attribute-table writes in upload_image below are hardcoded to the two
+; 4-tile-row/4-tile-col cells this produces ($23DD/$23E5) - a non-multiple
+; would split the image across a third attribute cell shared with whatever's
+; outside the image, which those two hardcoded writes don't account for.
+; IMAGE_COL must independently match ImageIncGenerator.cs's ImageCol (sprite
+; OAM coordinates are computed there in C#, not derived at assembly time) -
+; the two drifting apart shifts the sprite layer sideways relative to the
+; background tiles it's meant to sit on top of.
+;
+; This row range overlaps song.s's artist/copyright/track text rows (12, 14,
+; 17 - TEXT_COL=2) in the same rows, just different columns (2-19 vs 20-27):
+; safe as long as those NSF header fields don't run past column 19, but
+; unlike the old top-right placement (rows 0-7) this is no longer collision-
+; proof against arbitrarily long header text.
+IMAGE_ROW = 12
+IMAGE_COL = 20
 
 ; Sets PPUCTRL ($2000) to A - notably bit 7 (NMI enable, see
 ; disable_rendering/enable_rendering/song.s's handle_track_switch) and bit 4
@@ -340,16 +352,16 @@ nt_col_loop:
     cmp #8
     bne nt_row_loop
 
-    lda #$23                   ; attribute cells for rows 0-3 (IMAGE_ROW=0)
-    ldx #$C6                   ; $23C0 + row0*8 + col6 (IMAGE_COL=24 -> col/4=6)
-    jsr set_vram_addr
+    lda #$23                   ; attribute cells for rows 12-15 (IMAGE_ROW=12
+    ldx #$DD                   ; -> ay=3): $23C0 + 3*8 + col5 (IMAGE_COL=20
+    jsr set_vram_addr          ; -> col/4=5) = $23DD
     lda image_attr + 0
     sta PPUDATA
     lda image_attr + 1
     sta PPUDATA
 
-    lda #$23                   ; attribute cells for rows 4-7
-    ldx #$CE                   ; $23C0 + row1*8 + col6
+    lda #$23                   ; attribute cells for rows 16-19 (ay=4):
+    ldx #$E5                   ; $23C0 + 4*8 + col5 = $23E5
     jsr set_vram_addr
     lda image_attr + 2
     sta PPUDATA
