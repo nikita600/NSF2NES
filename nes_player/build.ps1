@@ -1,10 +1,11 @@
 # Builds the Mapper 31 player with ca65/ld65 - for asm-side dev/debugging
 # without going through the C# pipeline.
 #
-# Requires core/song.inc and mappers/mapper31.cfg to already exist: both are
-# generated together by running the NSF2NES.Cli converter once
-# (NSF2NES.Cli/Program.cs -> SongIncGenerator / Mapper31CfgGenerator, see
-# README.md "Usage"), or write them by hand.
+# Requires core/song.inc, mappers/mapper31.cfg, res/image.inc, and res/image.s
+# to already exist: all four are generated together by running the
+# NSF2NES.Cli converter once (NSF2NES.Cli/Program.cs -> SongIncGenerator /
+# Mapper31CfgGenerator / ImageIncGenerator, see README.md "Usage"), or write
+# them by hand.
 #
 # Toolchain lookup: uses the project-local cc65 install at ../cc65/bin if
 # present (see README.md "Toolchain setup"), otherwise falls back to
@@ -40,8 +41,9 @@ try {
     }
     Invoke-Tool $ca65 mappers/mapper31.s -o obj/mapper31.o
     Invoke-Tool $ca65 res/font.s -o obj/font.o
+    Invoke-Tool $ca65 res/image.s -o obj/image.o
 
-    $objFiles = ($coreSources | ForEach-Object { "obj/$_.o" }) + "obj/mapper31.o", "obj/font.o"
+    $objFiles = ($coreSources | ForEach-Object { "obj/$_.o" }) + "obj/mapper31.o", "obj/font.o", "obj/image.o"
     Invoke-Tool $ld65 -C mappers/mapper31.cfg -o nes_player.nes @objFiles
 
     Write-Host "Built nes_player.nes"

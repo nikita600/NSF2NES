@@ -3,14 +3,23 @@
 ; boot sequence and README.md "How it works".
 
 .include "../res/font.inc"
+.include "../res/image.inc"
 .include "ppu_regs.inc"
 
-.importzp str_ptr_lo, str_ptr_hi, nt_lo, nt_hi
+.importzp str_ptr_lo, str_ptr_hi, nt_lo, nt_hi, image_row
 
 .export disable_rendering, wait_vblank, enable_rendering
 .export ppu_goto, print_string, ascii_to_tile
-.export upload_font, setup_palette, clear_nametable
+.export upload_font, setup_palette, clear_nametable, upload_image
 .export set_ppu_ctrl
+
+; Screen position (in tiles) of the optional --image PNG (see
+; NSF2NES.Core/ImageIncGenerator.cs) - top-right corner, rows 0-7. Chosen to
+; sit entirely outside the rows song.s uses for song/artist/copyright/track
+; text (10-19), so it never collides with NSF header text no matter how long
+; that text is.
+IMAGE_ROW = 0
+IMAGE_COL = 24
 
 ; Sets PPUCTRL ($2000) to A - notably bit 7 (NMI enable, see
 ; disable_rendering/enable_rendering/song.s's handle_track_switch) and bit 4
@@ -216,6 +225,108 @@ page_loop:
     bne page_loop
     rts
 .endproc
+
+; Uploads the optional --image PNG (NSF2NES.Cli, converted by
+; NSF2NES.Core/ImageIncGenerator.cs via NSF2NES.Nes2Bpp) into the top-right
+; corner of the screen (IMAGE_ROW/IMAGE_COL above) - a no-op when no image
+; was supplied for this build (IMAGE_TILE_COUNT = 0, set in the generated
+; res/image.inc), so it's always safe to call unconditionally.
+;
+; Three pieces, same pattern as upload_font/setup_palette/clear_nametable:
+;  - CHR: image_chr into pattern table tiles $40+ (right after the font's 64
+;    tiles) - padded to whole 256-byte pages (IMAGE_CHR_PAGES) so the upload
+;    loop can page like upload_font instead of tracking a partial final page.
+;  - Palette: image_pal, an 11-byte burst from $3F05 covering background
+;    palettes 1-3 (palette 0 stays the font's black/white, setup_palette) -
+;    see NSF2NES.Core/ImageIncGenerator.cs (BuildPalette) for why 11 bytes of
+;    real data land correctly despite the $3Fx0 mirror bytes in between.
+;  - Nametable + attributes: image_nt (8x8 tiles) and image_attr (the 2x2
+;    attribute cells those tiles fall into) - see ImageIncGenerator.cs
+;    (BuildAttributes) for the row/col -> attribute-byte math.
+; Not a .proc: ca65's .if can't see a file-scope "=" constant (IMAGE_TILE_COUNT,
+; from res/image.inc above) from inside a .proc's nested scope ("Constant
+; expression expected") - same restriction documented on call_nsf_play,
+; core/main.s. Local labels below are plain globals instead of proc-scoped,
+; but their names are unique in this file so that's safe.
+upload_image:
+.if IMAGE_TILE_COUNT = 0
+    rts
+.else
+    lda #$04                  ; pattern table tile $40 = $0000 + 64*16 = $0400
+    ldx #$00
+    jsr set_vram_addr
+
+    lda #<image_chr
+    sta str_ptr_lo
+    lda #>image_chr
+    sta str_ptr_hi
+    ldx #IMAGE_CHR_PAGES
+    ldy #0
+chr_page_loop:
+    lda (str_ptr_lo),y
+    sta PPUDATA
+    iny
+    bne chr_page_loop
+    inc str_ptr_hi
+    dex
+    bne chr_page_loop
+
+    lda #$3F
+    ldx #$05
+    jsr set_vram_addr
+    ldy #0
+pal_loop:
+    lda image_pal,y
+    sta PPUDATA
+    iny
+    cpy #11
+    bne pal_loop
+
+    lda #$00
+    sta image_row
+nt_row_loop:
+    lda image_row
+    clc
+    adc #IMAGE_ROW
+    ldx #IMAGE_COL
+    jsr ppu_goto
+
+    lda image_row
+    asl a
+    asl a
+    asl a                      ; row * 8 = offset into image_nt
+    tay
+    ldx #8
+nt_col_loop:
+    lda image_nt,y
+    sta PPUDATA
+    iny
+    dex
+    bne nt_col_loop
+
+    inc image_row
+    lda image_row
+    cmp #8
+    bne nt_row_loop
+
+    lda #$23                   ; attribute cells for rows 0-3 (IMAGE_ROW=0)
+    ldx #$C6                   ; $23C0 + row0*8 + col6 (IMAGE_COL=24 -> col/4=6)
+    jsr set_vram_addr
+    lda image_attr + 0
+    sta PPUDATA
+    lda image_attr + 1
+    sta PPUDATA
+
+    lda #$23                   ; attribute cells for rows 4-7
+    ldx #$CE                   ; $23C0 + row1*8 + col6
+    jsr set_vram_addr
+    lda image_attr + 2
+    sta PPUDATA
+    lda image_attr + 3
+    sta PPUDATA
+
+    rts
+.endif
 
 ; Background palette 0: entry 0 (universal background) black, entry 1
 ; (the font's "on" pixels) white. Entries 2-3 and all other palettes are

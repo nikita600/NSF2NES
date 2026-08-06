@@ -6,4 +6,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\NSF2NES.Nes2Bpp\NSF2NES.Nes2Bpp.csproj" />
+  </ItemGroup>
+
 </Project>

@@ -227,12 +227,13 @@ arbitrary (non-$8000) `LoadAddress` work at all.
 /nes_player               ca65 player sources
   /core                   shared driver: entry point, NMI-driven player loop, input, menu UI, font
   /mappers                one HAL module (+ linker config) per target mapper (31, 24, 85, 5, 19, 69)
-  /res                    UI/font tileset (CHR data)
+  /res                    UI/font tileset and optional --image menu art (CHR data)
   build.ps1               dev-time sanity build of the Mapper 31 scaffold
 /nsf_converter             .NET solution
   /NSF2NES.Core            NSF/NSFe parsing, mapper selection, .s generation, cc65 invocation
   /NSF2NES.Cli             command-line entry point
   /NSF2NES.Core.Tests
+  /NSF2NES.Nes2Bpp         PNG -> NES CHR/nametable/palette converter (nes2bpp), used by ImageIncGenerator
 /NSF                       local NSF test assets (gitignored, see below)
 /cc65                       vendored cc65 toolchain (gitignored, see below)
 ```
@@ -247,11 +248,14 @@ including switching tracks: Start/Select on controller 1 advance/rewind
 through the NSF's songs (wrapping at `NSF_TOTAL_SONGS`) by re-calling
 `NSF_INIT_ADDR` — see `nmi_handler`/`init_current_song` and `call_nsf_init` in
 `core/main.s`. It shows the song/artist/copyright and current track number
-on screen; there's no selectable track *list* yet. `song.inc`
-and `mappers/mapper31.cfg` are both build artifacts now — gitignored,
-regenerated on every conversion (the latter by `NSF2NES.Core/Mapper31CfgGenerator.cs`,
-sized to the NSF being converted — see "Mapper 31: driver code must live at
-$F000"), not hand-maintained. The other mapper HAL modules (`mappers/mapper24_vrc6.s`
+on screen; there's no selectable track *list* yet. `song.inc`,
+`mappers/mapper31.cfg`, `res/image.inc`, and `res/image.s` are all build
+artifacts now — gitignored, regenerated on every conversion
+(`mapper31.cfg` by `NSF2NES.Core/Mapper31CfgGenerator.cs`, sized to the NSF
+being converted — see "Mapper 31: driver code must live at $F000"; the two
+`res/image.*` files by `NSF2NES.Core/ImageIncGenerator.cs`, see "Menu
+artwork (`--image`)" below), not hand-maintained. The other mapper HAL
+modules (`mappers/mapper24_vrc6.s`
 etc.) are still empty placeholders that exist only to fix the file layout;
 `MapperSelector` picks the right mapper for them, but `NSF2NES.Cli` refuses
 to build for anything other than Mapper 31 so far.
@@ -279,6 +283,7 @@ falls back to `ca65`/`ld65` on `PATH` if that folder isn't there.
 nsf2nes "Mega Man 3.nsf" [more.nsf ...]      # convert next to the input(s) - drag-and-drop onto the exe works too
 nsf2nes "Mega Man 3.nsf" -o output.nes       # convert with an explicit output path
 nsf2nes <input folder> <output folder>       # convert every .nsf in a folder
+nsf2nes "Mega Man 3.nsf" --image logo.png    # ...with optional menu artwork, any of the forms above
 ```
 
 or, from source: `dotnet run --project nsf_converter/NSF2NES.Cli -- <args>`.
@@ -286,6 +291,27 @@ or, from source: `dotnet run --project nsf_converter/NSF2NES.Cli -- <args>`.
 Works today for Mapper 31 (plain 2A03) NSFs that satisfy the constraints
 below. The CLI shells out to the project-local `cc65/bin` (same lookup as
 `nes_player/build.ps1`) — there is no bundled/embedded assembler.
+
+### Menu artwork (`--image`)
+
+`--image <picture.png>` bakes a 64x64 PNG into the ROM as background tiles,
+shown in the top-right corner of the on-screen menu (rows 0-7, columns
+24-31 of the 32x30 nametable — see `core/ppu.s`'s `IMAGE_ROW`/`IMAGE_COL`).
+That corner was picked deliberately: the song/artist/copyright/track text
+(`core/song.s`) occupies rows 10-19 starting at column 2, so the image never
+collides with it regardless of how long the NSF header's text fields are.
+
+Conversion goes through `NSF2NES.Nes2Bpp` (the nes2bpp PNG-to-CHR tool,
+`nsf_converter/NSF2NES.Nes2Bpp`, ported into this solution as a library) via
+`NSF2NES.Core/ImageIncGenerator.cs`, background-only (the player never
+initializes OAM — see `core/ppu.s` `enable_rendering`) and forced to an 8x8
+tile / 64x64px canvas so it fits without cropping or scaling surprises. It
+reserves pattern-table tiles 0-63 for the font (`res/font.s`) and background
+palette 0 for the font's black/white (`core/ppu.s` `setup_palette`) — the
+image gets whatever pattern-table tiles come after the font and background
+palettes 1-3 for its own colors. `--image` is optional; omitting it produces
+the same ROM as before this flag existed (`upload_image`, `core/ppu.s`,
+becomes a no-op at assembly time).
 
 ## Known limitations
 

@@ -89,3 +89,5 @@ nsf_converter/.idea/*
 ### Generated per-NSF build fixtures (written by NSF2NES.Cli, see README.md)
 /nes_player/core/song.inc
 /nes_player/mappers/mapper31.cfg
+/nes_player/res/image.inc
+/nes_player/res/image.s

@@ -6,7 +6,13 @@ namespace NSF2NES.Core;
 /// </summary>
 public static class Mapper31RomBuilder
 {
-    public static void Build(string repoRoot, NsfHeader header, string nsfAbsolutePath, string outputPath)
+    /// <param name="imagePath">
+    /// Optional 64x64 PNG shown in the corner of the on-screen menu (NSF2NES.Cli
+    /// --image) - converted via NSF2NES.Nes2Bpp/ImageIncGenerator.cs. Null skips
+    /// the image entirely (upload_image, core/ppu.s, becomes a no-op).
+    /// </param>
+    public static void Build(
+        string repoRoot, NsfHeader header, string nsfAbsolutePath, string outputPath, string? imagePath = null)
     {
         string nesPlayerDir = Path.Combine(repoRoot, "nes_player");
         long nsfDataLength = new FileInfo(nsfAbsolutePath).Length - NsfHeader.HeaderSize;
@@ -17,6 +23,10 @@ public static class Mapper31RomBuilder
         int pad = SongIncGenerator.PadLength(header.LoadAddress);
         string cfg = Mapper31CfgGenerator.Generate(pad, nsfDataLength);
         File.WriteAllText(Path.Combine(nesPlayerDir, "mappers", "mapper31.cfg"), cfg);
+
+        ImageIncGenerator.Sources image = ImageIncGenerator.Generate(imagePath);
+        File.WriteAllText(Path.Combine(nesPlayerDir, "res", "image.inc"), image.Inc);
+        File.WriteAllText(Path.Combine(nesPlayerDir, "res", "image.s"), image.Data);
 
         string ca65 = RepoLayout.ResolveCc65Tool(repoRoot, "ca65");
         string ld65 = RepoLayout.ResolveCc65Tool(repoRoot, "ld65");
@@ -31,8 +41,11 @@ public static class Mapper31RomBuilder
         }
         ProcessRunner.Run(ca65, ["mappers/mapper31.s", "-o", "obj/mapper31.o"], nesPlayerDir);
         ProcessRunner.Run(ca65, ["res/font.s", "-o", "obj/font.o"], nesPlayerDir);
+        ProcessRunner.Run(ca65, ["res/image.s", "-o", "obj/image.o"], nesPlayerDir);
 
-        string[] objFiles = [.. coreSources.Select(name => $"obj/{name}.o"), "obj/mapper31.o", "obj/font.o"];
+        string[] objFiles = [
+            .. coreSources.Select(name => $"obj/{name}.o"), "obj/mapper31.o", "obj/font.o", "obj/image.o"
+        ];
         ProcessRunner.Run(
             ld65,
             ["-C", "mappers/mapper31.cfg", "-o", "nes_player.nes", .. objFiles],

@@ -75,7 +75,7 @@
 .import __RAMCODE_LOAD__, __RAMCODE_RUN__, __RAMCODE_SIZE__
 
 .import disable_rendering, wait_vblank, enable_rendering
-.import upload_font, setup_palette, clear_nametable
+.import upload_font, setup_palette, clear_nametable, upload_image
 .import init_apu
 .import print_song_info, start_song, handle_track_switch
 .import read_controller, check_start_button, check_select_button
@@ -139,10 +139,15 @@ nsf_init_a:        .res 1
 nsf_init_x:        .res 1
 nsf_init_y:        .res 1
 
+; Row counter for upload_image's nametable loop (ppu.s) - scratch, not
+; meaningful once boot finishes.
+image_row:         .res 1
+
 .exportzp current_song, track_changed, controller_state, controller_prev
 .exportzp str_ptr_lo, str_ptr_hi, nt_lo, nt_hi
 .exportzp dec100, dec10, dec1
 .exportzp nsf_init_a, nsf_init_x, nsf_init_y
+.exportzp image_row
 
 .segment "CODE"
 
@@ -197,6 +202,7 @@ clear_ram:
     jsr setup_palette
     jsr clear_nametable
     jsr print_song_info
+    jsr upload_image
 
     jsr start_song
 

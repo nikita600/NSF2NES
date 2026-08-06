@@ -7,7 +7,27 @@ if (cliArgs.Length > 0 && cliArgs[0] == "convert")
     cliArgs = cliArgs[1..];
 }
 
-int exitCode = Run(cliArgs);
+// Optional --image <picture.png>: a 64x64 PNG shown in the corner of the
+// on-screen menu (see NSF2NES.Core/ImageIncGenerator.cs). Pulled out before
+// the rest of argument parsing below so it can appear anywhere and doesn't
+// interfere with the single/-o/batch/drop forms.
+string? imagePath = null;
+var remainingArgs = new List<string>(cliArgs);
+int imageFlagIndex = remainingArgs.IndexOf("--image");
+if (imageFlagIndex >= 0)
+{
+    if (imageFlagIndex + 1 >= remainingArgs.Count)
+    {
+        Console.Error.WriteLine("Missing path after --image.");
+        return 1;
+    }
+
+    imagePath = remainingArgs[imageFlagIndex + 1];
+    remainingArgs.RemoveRange(imageFlagIndex, 2);
+    cliArgs = remainingArgs.ToArray();
+}
+
+int exitCode = Run(cliArgs, imagePath);
 
 // Dropping a file/folder onto the exe launches it attached to a real
 // console that closes the instant Main returns, so output/errors flash by
@@ -30,7 +50,7 @@ if (!Console.IsInputRedirected && !Console.IsOutputRedirected)
 
 return exitCode;
 
-static int Run(string[] cliArgs)
+static int Run(string[] cliArgs, string? imagePath)
 {
     if (cliArgs.Length == 0)
     {
@@ -58,14 +78,14 @@ static int Run(string[] cliArgs)
             return 1;
         }
 
-        return ConvertOne(cliArgs[0], cliArgs[2], repoRoot) ? 0 : 1;
+        return ConvertOne(cliArgs[0], cliArgs[2], repoRoot, imagePath) ? 0 : 1;
     }
 
     // Batch mode: <input folder> <output folder> - every .nsf in the input
     // folder becomes a same-named .nes in the output folder.
     if (cliArgs.Length == 2 && Directory.Exists(cliArgs[0]))
     {
-        return RunBatch(cliArgs[0], cliArgs[1], repoRoot) ? 0 : 1;
+        return RunBatch(cliArgs[0], cliArgs[1], repoRoot, imagePath) ? 0 : 1;
     }
 
     // One or more dropped/passed .nsf files: convert each next to itself.
@@ -81,13 +101,13 @@ static int Run(string[] cliArgs)
         }
 
         string outputPath = Path.ChangeExtension(inputPath, ".nes");
-        allOk &= ConvertOne(inputPath, outputPath, repoRoot);
+        allOk &= ConvertOne(inputPath, outputPath, repoRoot, imagePath);
     }
 
     return allOk ? 0 : 1;
 }
 
-static bool RunBatch(string inputDir, string outputDir, string repoRoot)
+static bool RunBatch(string inputDir, string outputDir, string repoRoot, string? imagePath)
 {
     string[] files = Directory.GetFiles(inputDir, "*.nsf", SearchOption.TopDirectoryOnly);
     if (files.Length == 0)
@@ -103,7 +123,7 @@ static bool RunBatch(string inputDir, string outputDir, string repoRoot)
     foreach (string inputPath in files)
     {
         string outputPath = Path.Combine(outputDir, Path.GetFileNameWithoutExtension(inputPath) + ".nes");
-        if (!ConvertOne(inputPath, outputPath, repoRoot))
+        if (!ConvertOne(inputPath, outputPath, repoRoot, imagePath))
         {
             failed++;
         }
@@ -113,7 +133,7 @@ static bool RunBatch(string inputDir, string outputDir, string repoRoot)
     return failed == 0;
 }
 
-static bool ConvertOne(string inputPath, string outputPath, string repoRoot)
+static bool ConvertOne(string inputPath, string outputPath, string repoRoot, string? imagePath)
 {
     byte[] data;
     try
@@ -163,7 +183,7 @@ static bool ConvertOne(string inputPath, string outputPath, string repoRoot)
 
     try
     {
-        Mapper31RomBuilder.Build(repoRoot, header, Path.GetFullPath(inputPath), outputPath);
+        Mapper31RomBuilder.Build(repoRoot, header, Path.GetFullPath(inputPath), outputPath, imagePath);
     }
     catch (Exception ex) when (ex is NotSupportedException or InvalidOperationException)
     {
@@ -183,4 +203,6 @@ static void PrintUsage()
     Console.Error.WriteLine("                                         (drag-and-drop onto the exe works too)");
     Console.Error.WriteLine("  nsf2nes <input.nsf> -o <output.nes>     Convert with an explicit output path");
     Console.Error.WriteLine("  nsf2nes <input folder> <output folder>  Convert every .nsf in a folder");
+    Console.Error.WriteLine();
+    Console.Error.WriteLine("  --image <picture.png>  Optional 64x64 PNG shown in the corner of the on-screen menu");
 }
