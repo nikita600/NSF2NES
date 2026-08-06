@@ -7,7 +7,7 @@ public class Mapper31CfgGeneratorTests
     [Fact]
     public void Compute_FloorsSmallDataToEightBanks()
     {
-        var layout = Mapper31CfgGenerator.BankLayout.Compute(pad: 0, nsfDataLength: 100);
+        var layout = Mapper31CfgGenerator.BankLayout.Compute(pad: 0, nsfDataLength: 100, hasImage: false);
 
         Assert.Equal(1, layout.DataBanks);
         Assert.Equal(8, layout.TotalBanks);
@@ -23,7 +23,7 @@ public class Mapper31CfgGeneratorTests
         // why: register 7's real hardware power-on default ($FF) only lands
         // on the driver's own bank (TotalBanks-1) when TotalBanks is a power
         // of two.
-        var layout = Mapper31CfgGenerator.BankLayout.Compute(pad: 0, nsfDataLength: 40000);
+        var layout = Mapper31CfgGenerator.BankLayout.Compute(pad: 0, nsfDataLength: 40000, hasImage: false);
 
         Assert.Equal(10, layout.DataBanks);
         Assert.Equal(16, layout.TotalBanks);
@@ -35,7 +35,7 @@ public class Mapper31CfgGeneratorTests
     public void Compute_ExactPowerOfTwoNeedsNoExtraRounding()
     {
         // 7 data banks + 1 driver = 8, already a power of two.
-        var layout = Mapper31CfgGenerator.BankLayout.Compute(pad: 0, nsfDataLength: 7 * 4096);
+        var layout = Mapper31CfgGenerator.BankLayout.Compute(pad: 0, nsfDataLength: 7 * 4096, hasImage: false);
 
         Assert.Equal(7, layout.DataBanks);
         Assert.Equal(8, layout.TotalBanks);
@@ -47,7 +47,7 @@ public class Mapper31CfgGeneratorTests
         // 8 data banks + 1 driver = 9, one past the power of two at 8, so it
         // must round all the way up to 16, not down to 8 (which would leave
         // no room for the data).
-        var layout = Mapper31CfgGenerator.BankLayout.Compute(pad: 0, nsfDataLength: 8 * 4096);
+        var layout = Mapper31CfgGenerator.BankLayout.Compute(pad: 0, nsfDataLength: 8 * 4096, hasImage: false);
 
         Assert.Equal(8, layout.DataBanks);
         Assert.Equal(16, layout.TotalBanks);
@@ -58,7 +58,7 @@ public class Mapper31CfgGeneratorTests
     public void Compute_IncludesPaddingWhenCountingDataBanks()
     {
         // 4000 (pad) + 200 (data) = 4200 bytes -> spans 2 banks, not 1.
-        var layout = Mapper31CfgGenerator.BankLayout.Compute(pad: 4000, nsfDataLength: 200);
+        var layout = Mapper31CfgGenerator.BankLayout.Compute(pad: 4000, nsfDataLength: 200, hasImage: false);
 
         Assert.Equal(2, layout.DataBanks);
     }
@@ -67,7 +67,7 @@ public class Mapper31CfgGeneratorTests
     public void Compute_ThrowsWhenTotalBanksExceedsRegisterRange()
     {
         Assert.Throws<NotSupportedException>(() =>
-            Mapper31CfgGenerator.BankLayout.Compute(pad: 0, nsfDataLength: 256 * 4096));
+            Mapper31CfgGenerator.BankLayout.Compute(pad: 0, nsfDataLength: 256 * 4096, hasImage: false));
     }
 
     [Fact]
@@ -75,7 +75,7 @@ public class Mapper31CfgGeneratorTests
     {
         // 40000 bytes -> 16 total banks -> PRG (data) area is 15 banks (0xF000),
         // LAST (driver) is always exactly one 4KB bank.
-        string cfg = Mapper31CfgGenerator.Generate(pad: 0, nsfDataLength: 40000);
+        string cfg = Mapper31CfgGenerator.Generate(pad: 0, nsfDataLength: 40000, hasImage: false);
 
         Assert.Contains("PRG:    start = $8000, size = $F000", cfg);
         Assert.Contains("LAST:   start = $F000, size = $1000", cfg);
@@ -84,7 +84,7 @@ public class Mapper31CfgGeneratorTests
     [Fact]
     public void Generate_PinsCodeAndVectorsToTheLastBank()
     {
-        string cfg = Mapper31CfgGenerator.Generate(pad: 0, nsfDataLength: 40000);
+        string cfg = Mapper31CfgGenerator.Generate(pad: 0, nsfDataLength: 40000, hasImage: false);
 
         Assert.Contains("CODE:     load = LAST, start = $F000", cfg);
         Assert.Contains("VECTORS:  load = LAST, start = $FFFA", cfg);
@@ -95,7 +95,7 @@ public class Mapper31CfgGeneratorTests
     {
         // The Init/Play call trampoline (core/main.s) must execute from RAM,
         // not from whatever ROM bank is currently in slot 7 - see README.md.
-        string cfg = Mapper31CfgGenerator.Generate(pad: 0, nsfDataLength: 40000);
+        string cfg = Mapper31CfgGenerator.Generate(pad: 0, nsfDataLength: 40000, hasImage: false);
 
         Assert.Contains("RAM:    start = $0200, size = $0100, type = rw, file = \"\";", cfg);
         Assert.Contains("RAMCODE:  load = LAST, run = RAM,        type = rw, define = yes;", cfg);

@@ -7,6 +7,8 @@
 .include "ppu_regs.inc"
 
 .importzp str_ptr_lo, str_ptr_hi, nt_lo, nt_hi, image_row
+.importzp NSF_IMAGE_BANK
+.import nsf_bankswitch_init
 
 .export disable_rendering, wait_vblank, enable_rendering
 .export ppu_goto, print_string, ascii_to_tile
@@ -324,6 +326,22 @@ upload_image:
 .if IMAGE_TILE_COUNT = 0
     rts
 .else
+    ; image_chr/nt/attr/pal/spr_chr/spr_pal/oam (res/image.s) all live in
+    ; their own dedicated ROM bank (IMAGEDATA/IMAGEBANK, see
+    ; NSF2NES.Core/Mapper31CfgGenerator.cs Generate hasImage), not in this
+    ; CODE bank - too much data for the 4KB driver bank to also hold
+    ; alongside the player's own code. Reached through Mapper 31 bank-select
+    ; register 6 ($5FFE, CPU slot $E000-$EFFF) - safe to repurpose
+    ; temporarily here because nothing else in this player ever uses that
+    ; register/slot, and upload_image runs strictly before start_song
+    ; (reset_handler, main.s), i.e. before the NSF's own Init/Play code -
+    ; which relies on registers 0-6 - has run even once. Restored below,
+    ; right before returning, though even without that the very next thing
+    ; reset_handler does (start_song -> ... -> call_nsf_init, main.s RAMCODE)
+    ; re-runs mapper31_init first thing anyway, which would fix it up too.
+    lda #NSF_IMAGE_BANK
+    sta $5FFE
+
     lda #$04                  ; pattern table tile $40 = $0000 + 64*16 = $0400
     ldx #$00
     jsr set_vram_addr
@@ -474,6 +492,9 @@ oam_loop:
     sta OAMDATA
     iny
     bne oam_loop
+
+    lda nsf_bankswitch_init+6 ; restore register 6 - see the comment above
+    sta $5FFE                 ; NSF_IMAGE_BANK for why this is safe either way
 
     rts
 .endif

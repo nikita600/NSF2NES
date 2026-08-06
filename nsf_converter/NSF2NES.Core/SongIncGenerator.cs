@@ -24,11 +24,22 @@ public static class SongIncGenerator
     /// generated song.inc does not copy the NSF data itself.
     /// </param>
     /// <param name="nsfDataLength">Length of the NSF file's data past its 128-byte header.</param>
-    public static string Generate(NsfHeader header, string nsfAbsolutePath, long nsfDataLength)
+    /// <param name="hasImage">See <see cref="Mapper31CfgGenerator.BankLayout.Compute"/> - must match the value passed to <see cref="Mapper31CfgGenerator.Generate"/> for the same build.</param>
+    public static string Generate(NsfHeader header, string nsfAbsolutePath, long nsfDataLength, bool hasImage)
     {
         int pad = PadLength(header.LoadAddress);
-        var layout = Mapper31CfgGenerator.BankLayout.Compute(pad, nsfDataLength);
+        var layout = Mapper31CfgGenerator.BankLayout.Compute(pad, nsfDataLength, hasImage);
         byte driverPageIndex = checked((byte)layout.DriverBankIndex);
+
+        // Physical bank holding the --image PNG's CHR/nametable/palette/OAM
+        // (IMAGEDATA, Mapper31CfgGenerator.Generate) - core/ppu.s's
+        // upload_image reads this via bank-select register 6 ($5FFE, CPU
+        // slot $E000-$EFFF), which is otherwise free for the whole boot
+        // sequence (nothing else in this player uses it, and the NSF's own
+        // code hasn't run yet - see upload_image's own comments). 0 when
+        // there's no image; upload_image never reads it in that case
+        // (IMAGE_TILE_COUNT = 0, res/image.inc), so the value is unused.
+        byte imageBankIndex = hasImage ? checked((byte)layout.ImageBankIndex) : (byte)0;
 
         // The song's own, un-clobbered page for slot 7 ($F000-$FFFF): the
         // header's own table when bankswitched, or the natural identity page
@@ -77,6 +88,7 @@ public static class SongIncGenerator
         sb.AppendLine($"NSF_REG7_SONG     = {songPageForReg7}");
         sb.AppendLine($"NSF_DRIVER_REG7   = {driverPageIndex}");
         sb.AppendLine($"NSF_PLAY_NEEDS_REG7_SWAP = {(playEntersDriverSlot ? 1 : 0)}");
+        sb.AppendLine($"NSF_IMAGE_BANK    = {imageBankIndex}");
         sb.AppendLine();
         sb.AppendLine(".segment \"CODE\"");
         sb.AppendLine(".export nsf_bankswitch_init");

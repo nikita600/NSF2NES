@@ -296,34 +296,49 @@ below. The CLI shells out to the project-local `cc65/bin` (same lookup as
 
 ### Menu artwork (`--image`)
 
-`--image <picture.png>` bakes a 64x64 PNG into the ROM as background+sprite
-tiles, shown on the right side of the on-screen menu, vertically centered
-(rows 12-19, columns 20-27 of the 32x30 nametable — see `core/ppu.s`'s
-`IMAGE_ROW`/`IMAGE_COL`). That row range overlaps the artist/copyright/track
-text rows (`core/song.s`: rows 12, 14, 17, starting at column 2) — safe as
-long as those NSF header fields don't run past column 19, but unlike a
-top/bottom-edge placement it isn't collision-proof against arbitrarily long
-header text.
+`--image <picture.png>` bakes a 128x128 PNG into the ROM as background+sprite
+tiles, centered on the on-screen menu (rows 8-23, columns 8-23 of the 32x30
+nametable — see `core/ppu.s`'s `IMAGE_ROW`/`IMAGE_COL`). Text lives entirely
+outside those rows with a 1-tile screen-edge margin (`core/song.s`:
+song/artist/copyright top-left in rows 1/3/5, TRACK/TIME bottom-center in
+rows 26/28), so there's no text/image collision regardless of NSF header
+field length.
 
 Conversion goes through `NSF2NES.Nes2Bpp` (the nes2bpp PNG-to-CHR tool,
 `nsf_converter/NSF2NES.Nes2Bpp`, ported into this solution as a library) via
-`NSF2NES.Core/ImageIncGenerator.cs`, forced to an 8x8 tile / 64x64px canvas
-so it fits without cropping or scaling surprises, using nes2bpp's normal
-two-layer conversion — background tiles plus a sprite layer painted on top
-wherever the background alone can't hit the target color (see
+`NSF2NES.Core/ImageIncGenerator.cs`, forced to a 16x16 tile / 128x128px
+canvas so it fits without cropping or scaling surprises, using nes2bpp's
+normal two-layer conversion — background tiles plus a sprite layer painted
+on top wherever the background alone can't hit the target color (see
 `nsf_converter/NSF2NES.Nes2Bpp/README.md` "Как это работает"). Background
 tiles land in pattern-table tiles 64+ (right after the font's 64 tiles,
 `res/font.s`) and give up background palette 0 to the font's black/white
-(`core/ppu.s` `setup_palette`), leaving 3 background palettes for the image;
+(`core/ppu.s` `setup_palette`), leaving 3 background palettes for the image
+(up to 192 unique tiles - the full pattern-table ceiling after the font);
 sprite tiles land in the PPU's other pattern table ($1000, nothing else in
-this player uses it) with the full 4-palette sprite budget, since sprite
-palette RAM ($3F10-$3F1F) is entirely separate from the background's
-($3F00-$3F0F) and isn't shared with the font. Total color budget: 1 shared
-backdrop + 3 background palettes + 4 sprite palettes x 3 colors each = up to
-22 colors, close to nes2bpp's usual 25-color (13 bg + 12 sprite) full-screen
-ceiling. `--image` is optional; omitting it produces the same ROM as before
-this flag existed (`upload_image`/`enable_rendering`, `core/ppu.s`, fall back
-to their original background-only behavior at assembly time).
+this player uses it) with the full 4-palette sprite budget (up to 16 unique
+tiles), since sprite palette RAM ($3F10-$3F1F) is entirely separate from the
+background's ($3F00-$3F0F) and isn't shared with the font. Total color
+budget: 1 shared backdrop + 3 background palettes + 4 sprite palettes x 3
+colors each = up to 22 colors, close to nes2bpp's usual 25-color (13 bg + 12
+sprite) full-screen ceiling.
+
+This CHR/nametable/palette/OAM data (up to ~4KB) doesn't fit alongside the
+player's own code in the fixed 4KB driver bank (see "Mapper 31: driver code
+must live at $F000"), so it gets its own dedicated ROM bank instead
+(`IMAGEBANK`/`IMAGEDATA`, `NSF2NES.Core/Mapper31CfgGenerator.cs` `Generate`
+`hasImage` — the second-to-last physical bank, right before the driver's
+own). `core/ppu.s`'s `upload_image` reaches it at boot by temporarily
+pointing Mapper 31 bank-select register 6 ($5FFE, CPU slot $E000-$EFFF) at
+it (`NSF_IMAGE_BANK`, generated per-build by `NSF2NES.Core/SongIncGenerator.cs`)
+and restoring it immediately after — safe because nothing else in this
+player uses that register/slot, and this all happens before the NSF's own
+Init/Play code (which does use registers 0-6) has run even once.
+
+`--image` is optional; omitting it produces the same ROM as before this flag
+existed (`upload_image`/`enable_rendering`, `core/ppu.s`, fall back to their
+original background-only behavior at assembly time, and no bank is reserved
+for image data at all).
 
 ## Known limitations
 

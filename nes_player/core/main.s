@@ -92,7 +92,7 @@
 ; input.s) - a plain cross-file export defaults to a 2-byte address size,
 ; which ld65 then rejects ("Range error") when it's patched into a 1-byte
 ; immediate.
-.exportzp NSF_STARTING_SONG, NSF_TOTAL_SONGS
+.exportzp NSF_STARTING_SONG, NSF_TOTAL_SONGS, NSF_IMAGE_BANK
 .export song_name_str, artist_str, copyright_str
 
 ; TRACK_COL: the centered starting column for song.s's "TRACK cur/total"

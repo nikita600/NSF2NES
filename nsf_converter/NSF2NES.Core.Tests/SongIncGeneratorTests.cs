@@ -9,7 +9,7 @@ public class SongIncGeneratorTests
     {
         NsfHeader header = BuildHeader(bankswitchInit: new byte[8]);
 
-        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100);
+        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100, hasImage: false);
 
         Assert.Contains(".byte 0, 1, 2, 3, 4, 5, 6, 7", result);
     }
@@ -20,7 +20,7 @@ public class SongIncGeneratorTests
         byte[] table = [1, 0, 0, 0, 0, 0, 0, 2];
         NsfHeader header = BuildHeader(bankswitchInit: table);
 
-        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100);
+        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100, hasImage: false);
 
         // Register 7 is always the player's own page, never the header's value (2 here).
         Assert.Contains(".byte 1, 0, 0, 0, 0, 0, 0, 7", result);
@@ -32,7 +32,7 @@ public class SongIncGeneratorTests
         byte[] table = [1, 0, 0, 0, 0, 0, 0, 2];
         NsfHeader header = BuildHeader(bankswitchInit: table, loadAddress: 0x885D);
 
-        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100);
+        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100, hasImage: false);
 
         Assert.Contains(".byte 1, 0, 0, 0, 0, 0, 0, 7", result);
     }
@@ -42,7 +42,7 @@ public class SongIncGeneratorTests
     {
         NsfHeader header = BuildHeader(bankswitchInit: new byte[8]);
 
-        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100);
+        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100, hasImage: false);
 
         Assert.Contains("NSF_STARTING_SONG = 1", result);
         Assert.Contains("NSF_TOTAL_SONGS   = 1", result);
@@ -55,7 +55,7 @@ public class SongIncGeneratorTests
     {
         NsfHeader header = BuildHeader(bankswitchInit: new byte[8]);
 
-        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100);
+        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100, hasImage: false);
 
         Assert.Contains(".incbin \"C:/songs/test.nsf\", $80", result);
     }
@@ -68,7 +68,7 @@ public class SongIncGeneratorTests
         // boundaries land where the header's bankswitch table expects.
         NsfHeader header = BuildHeader(bankswitchInit: new byte[8], loadAddress: 0x8010);
 
-        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100);
+        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100, hasImage: false);
 
         Assert.Contains(".res 16, 0", result);
     }
@@ -90,7 +90,7 @@ public class SongIncGeneratorTests
         // 7 stays 7 and existing small builds don't shrink/change.
         NsfHeader header = BuildHeader(bankswitchInit: new byte[8]);
 
-        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100);
+        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100, hasImage: false);
 
         Assert.Contains("NSF_PRG_ROM_UNITS = 2", result);
     }
@@ -105,7 +105,7 @@ public class SongIncGeneratorTests
         // value) is bank 15, not 7.
         NsfHeader header = BuildHeader(bankswitchInit: new byte[8]);
 
-        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 40000);
+        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 40000, hasImage: false);
 
         Assert.Contains(".byte 0, 1, 2, 3, 4, 5, 6, 15", result);
         Assert.Contains("NSF_PRG_ROM_UNITS = 4", result);
@@ -120,7 +120,7 @@ public class SongIncGeneratorTests
         // formally "bankswitched".
         NsfHeader header = BuildHeader(bankswitchInit: new byte[8]);
 
-        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100);
+        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100, hasImage: false);
 
         Assert.Contains("NSF_REG7_SONG     = 7", result);
         Assert.Contains("NSF_DRIVER_REG7   = 7", result);
@@ -136,7 +136,7 @@ public class SongIncGeneratorTests
         byte[] table = [1, 0, 0, 0, 0, 0, 0, 2];
         NsfHeader header = BuildHeader(bankswitchInit: table);
 
-        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100);
+        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100, hasImage: false);
 
         Assert.Contains("NSF_REG7_SONG     = 2", result);
         Assert.Contains("NSF_DRIVER_REG7   = 7", result);
@@ -148,7 +148,7 @@ public class SongIncGeneratorTests
         byte[] table = [1, 0, 0, 0, 0, 0, 0, 2];
         NsfHeader header = BuildHeader(bankswitchInit: table);
 
-        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 40000);
+        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 40000, hasImage: false);
 
         Assert.Contains("NSF_REG7_SONG     = 2", result);
         Assert.Contains("NSF_DRIVER_REG7   = 15", result);
@@ -163,7 +163,7 @@ public class SongIncGeneratorTests
         NsfHeader header = BuildHeader(bankswitchInit: new byte[8]);
 
         Assert.Throws<NotSupportedException>(() => SongIncGenerator.Generate(
-            header, @"C:\songs\test.nsf", nsfDataLength: 256 * 4096));
+            header, @"C:\songs\test.nsf", nsfDataLength: 256 * 4096, hasImage: false));
     }
 
     [Fact]
@@ -175,7 +175,7 @@ public class SongIncGeneratorTests
         // fighting any dynamic bankswitching the song does itself.
         NsfHeader header = BuildHeader(bankswitchInit: new byte[8]);
 
-        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100);
+        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100, hasImage: false);
 
         Assert.Contains("NSF_PLAY_NEEDS_REG7_SWAP = 0", result);
     }
@@ -185,7 +185,7 @@ public class SongIncGeneratorTests
     {
         NsfHeader header = BuildHeader(bankswitchInit: new byte[8], playAddress: 0xF800);
 
-        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100);
+        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100, hasImage: false);
 
         Assert.Contains("NSF_PLAY_NEEDS_REG7_SWAP = 1", result);
     }

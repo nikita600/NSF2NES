@@ -7,21 +7,24 @@ namespace NSF2NES.Core;
 public static class Mapper31RomBuilder
 {
     /// <param name="imagePath">
-    /// Optional 64x64 PNG shown in the corner of the on-screen menu (NSF2NES.Cli
-    /// --image) - converted via NSF2NES.Nes2Bpp/ImageIncGenerator.cs. Null skips
-    /// the image entirely (upload_image, core/ppu.s, becomes a no-op).
+    /// Optional 128x128 PNG shown centered on the on-screen menu (NSF2NES.Cli
+    /// --image) - converted via NSF2NES.Nes2Bpp/ImageIncGenerator.cs, stored in
+    /// its own reserved ROM bank (see Mapper31CfgGenerator.Generate hasImage).
+    /// Null skips the image entirely (upload_image, core/ppu.s, becomes a
+    /// no-op, and no bank is reserved for it).
     /// </param>
     public static void Build(
         string repoRoot, NsfHeader header, string nsfAbsolutePath, string outputPath, string? imagePath = null)
     {
         string nesPlayerDir = Path.Combine(repoRoot, "nes_player");
         long nsfDataLength = new FileInfo(nsfAbsolutePath).Length - NsfHeader.HeaderSize;
+        bool hasImage = imagePath is not null;
 
-        string songInc = SongIncGenerator.Generate(header, nsfAbsolutePath, nsfDataLength);
+        string songInc = SongIncGenerator.Generate(header, nsfAbsolutePath, nsfDataLength, hasImage);
         File.WriteAllText(Path.Combine(nesPlayerDir, "core", "song.inc"), songInc);
 
         int pad = SongIncGenerator.PadLength(header.LoadAddress);
-        string cfg = Mapper31CfgGenerator.Generate(pad, nsfDataLength);
+        string cfg = Mapper31CfgGenerator.Generate(pad, nsfDataLength, hasImage);
         File.WriteAllText(Path.Combine(nesPlayerDir, "mappers", "mapper31.cfg"), cfg);
 
         ImageIncGenerator.Sources image = ImageIncGenerator.Generate(imagePath);
