@@ -12,6 +12,7 @@
 .export ppu_goto, print_string, ascii_to_tile
 .export upload_font, setup_palette, clear_nametable, upload_image
 .export set_ppu_ctrl
+.exportzp PPUCTRL_NMI_OFF
 
 ; Screen position (in tiles) of the optional --image PNG (see
 ; NSF2NES.Core/ImageIncGenerator.cs) - right side, vertically centered on the
@@ -33,10 +34,27 @@
 IMAGE_ROW = 12
 IMAGE_COL = 20
 
-; Sets PPUCTRL ($2000) to A - notably bit 7 (NMI enable, see
-; disable_rendering/enable_rendering/song.s's handle_track_switch) and bit 4
-; (background pattern table); nothing here ever varies any bit besides NMI
-; enable, so callers just pass the full desired byte.
+; The non-NMI bits of PPUCTRL, used whenever a caller needs NMI off but must
+; preserve bit 3 (sprite pattern table select, $1000 when the --image PNG has
+; a sprite layer - see enable_rendering below): callers that need NMI
+; temporarily off (handle_track_switch, song.s; main_loop's timer-tick
+; branch, main.s) used to just pass a bare $00 to set_ppu_ctrl, which - back
+; when this player only ever used pattern table 0 for everything - had no
+; visible effect on bit 3/4 either way. Once sprites started using table 1,
+; that same bare-$00 write flipped sprite fetches to the WRONG table (0) for
+; however long NMI stayed off, which - if that window overlapped active
+; rendering rather than vblank - showed as sprite corruption for the rest of
+; that frame. PPUCTRL_NMI_OFF is the fix: same bits enable_rendering would
+; restore, just with bit 7 (NMI) forced off instead of on.
+.if IMAGE_TILE_COUNT = 0
+PPUCTRL_NMI_OFF = $00
+.else
+PPUCTRL_NMI_OFF = $08
+.endif
+
+; Sets PPUCTRL ($2000) to A. Callers that want NMI off but otherwise-normal
+; rendering bits should pass PPUCTRL_NMI_OFF, not a bare $00 - see the
+; comment on it above for why.
 .proc set_ppu_ctrl
     sta PPUCTRL
     rts

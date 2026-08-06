@@ -13,6 +13,7 @@ TIMER_ROW = TRACK_ROW + 2 ; leaves one blank row, same spacing as the
 .importzp nsf_init_a, nsf_init_x, nsf_init_y
 .importzp timer_frames, timer_seconds, timer_minutes
 .importzp NSF_STARTING_SONG, NSF_TOTAL_SONGS
+.importzp PPUCTRL_NMI_OFF
 .import song_name_str, artist_str, copyright_str
 .import ppu_goto, print_string, ascii_to_tile, enable_rendering, wait_vblank
 .import set_ppu_ctrl
@@ -88,11 +89,18 @@ timer_label: .byte "TIME ", 0
     lda #$00
     sta track_changed
 
-    lda #$00
-    jsr set_ppu_ctrl          ; NMI off - init_current_song's call_nsf_init
+    lda #PPUCTRL_NMI_OFF      ; NMI off - init_current_song's call_nsf_init
                                ; does its own register-7 swap (see main.s's
                                ; RAMCODE); an NMI (Play) firing mid-swap would
                                ; vector through the song's page, not ours.
+                               ; PPUCTRL_NMI_OFF (ppu.s), not a bare #$00:
+                               ; this window can span many frames (call_nsf_init
+                               ; is arbitrary, unbounded-cost code) with
+                               ; rendering left on throughout, so a bare $00
+                               ; would point sprite fetches at the wrong
+                               ; pattern table and corrupt them for that
+                               ; entire window, not just one frame.
+    jsr set_ppu_ctrl
     jsr init_current_song
     jsr enable_rendering
     rts

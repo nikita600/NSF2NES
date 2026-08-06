@@ -71,10 +71,12 @@
 
 .include "../mappers/mapper31.inc"
 .include "song.inc"
+.include "ppu_regs.inc"
 
 .import __RAMCODE_LOAD__, __RAMCODE_RUN__, __RAMCODE_SIZE__
 
-.import disable_rendering, wait_vblank, enable_rendering
+.import disable_rendering, wait_vblank, enable_rendering, set_ppu_ctrl
+.importzp PPUCTRL_NMI_OFF
 .import upload_font, setup_palette, clear_nametable, upload_image
 .import init_apu
 .import print_song_info, start_song, handle_track_switch, draw_timer
@@ -242,8 +244,31 @@ check_timer:
     beq loop
     lda #$00
     sta timer_changed
+
+    lda #PPUCTRL_NMI_OFF       ; NMI off, sprite pattern table bit preserved
+                                ; (see PPUCTRL_NMI_OFF, ppu.s - a bare #$00
+                                ; here flipped sprites to the wrong pattern
+                                ; table for however long NMI stayed off,
+                                ; corrupting them for the rest of that frame
+                                ; if this window landed mid-render). Also the
+                                ; same call_nsf_play-vs-vblank-budget hazard
+                                ; as handle_track_switch below: without NMI
+                                ; off, nmi_handler could fire mid-write and
+                                ; eat enough of the vblank window that
+                                ; draw_timer's PPUDATA writes spill into
+                                ; active rendering, tearing that frame.
+    jsr set_ppu_ctrl
     jsr wait_vblank
     jsr draw_timer
+    jsr enable_rendering       ; NMI back on - PPUSTATUS's vblank flag is
+                                ; still set at this point (draw_timer's
+                                ; writes are quick, well inside the same
+                                ; vblank period wait_vblank just caught), so
+                                ; turning NMI back on here fires an immediate
+                                ; NMI per the 2C02's documented "late enable"
+                                ; behavior - call_nsf_play still runs this
+                                ; frame, just after our writes instead of
+                                ; competing with them, not skipped.
     jmp loop
 .endproc
 
@@ -262,18 +287,38 @@ check_timer:
 ; free-running loop entirely - main_loop now only reacts to the
 ; track_changed flag next_track/prev_track (input.s) set here.
 ;
-; Deliberately does no PPU work of any kind (beyond what call_nsf_play's
-; ripped audio code might do on its own): nmi_handler's real time budget is
-; the ~2273-cycle vblank window *shared* with call_nsf_play, whose own cost
-; is unknown/uncontrolled (arbitrary ripped code) - see set_vram_addr
-; (ppu.s) and handle_track_switch (song.s) for why the track-number redraw
-; runs from main_loop instead, not here.
+; Deliberately does no VRAM/PPUDATA work of any kind (beyond what
+; call_nsf_play's ripped audio code might do on its own): nmi_handler's real
+; time budget is the ~2273-cycle vblank window *shared* with call_nsf_play,
+; whose own cost is unknown/uncontrolled (arbitrary ripped code) - see
+; set_vram_addr (ppu.s) and handle_track_switch (song.s) for why the
+; track-number redraw runs from main_loop instead, not here. The OAMADDR
+; reset below is the one exception, and deliberately not skipped: it's not a
+; VRAM write and costs a handful of cycles, negligible against the
+; ~2273-cycle budget.
 .proc nmi_handler
     pha
     txa
     pha
     tya
     pha
+
+    ; Reset OAMADDR to 0 every vblank, unconditionally - not because anything
+    ; in this player writes it elsewhere (nothing does, upload_image's
+    ; one-time OAM load already leaves it at 0 via 256-byte wraparound), but
+    ; because the PPU's own sprite-evaluation circuitry uses OAMADDR as a
+    ; scratch pointer *while rendering*, every frame, and can leave it
+    ; non-zero afterward on real hardware even with completely static OAM
+    ; data. If OAMADDR is non-zero when the next frame's rendering begins,
+    ; the PPU corrupts the first 8 OAM bytes from whatever OAMADDR & $F8
+    ; points at (a documented 2C02 quirk, see nesdev.org/wiki/PPU_OAM
+    ; "Byte 0-3" / "OAMADDR precautions") - standard practice on real NES
+    ; games is exactly this: reset OAMADDR once per vblank regardless of
+    ; whether OAM is actually rewritten that frame. Explains sprites (the
+    ; --image PNG's corrective layer, res/image.s) intermittently glitching
+    ; without any of our own code ever touching OAM after boot.
+    lda #$00
+    sta OAMADDR
 
     jsr call_nsf_play
     jsr read_controller
