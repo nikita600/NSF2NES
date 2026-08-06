@@ -57,7 +57,13 @@ IMAGE_COL = 24
     rts
 .endproc
 
-.proc enable_rendering
+; Not a .proc: the sprite bits below need to check IMAGE_TILE_COUNT (from the
+; generated res/image.inc, see upload_image further down) via .if, which - as
+; documented on call_nsf_play (core/main.s) and upload_image below - ca65 can
+; only evaluate against a same-file "=" constant from OUTSIDE a .proc's
+; nested scope.
+enable_rendering:
+.if IMAGE_TILE_COUNT = 0
     lda #$0A
     sta PPUMASK               ; rendering on - background only, no sprites (OAM
                                ; is never initialized, so leaving sprites
@@ -66,8 +72,21 @@ IMAGE_COL = 24
     jsr set_ppu_ctrl          ; NMI on - NSF_PLAY_ADDR now runs once per frame
                                ; via nmi_handler (main.s) - see its file
                                ; header comment.
+.else
+    lda #$1A
+    sta PPUMASK               ; rendering on - background AND sprites: the
+                               ; --image PNG's sprite layer (upload_image
+                               ; below) loaded real OAM data, so it's now safe
+                               ; to show sprites (nothing else in this player
+                               ; uses them).
+    lda #$88
+    jsr set_ppu_ctrl          ; NMI on (bit 7, as above) + sprite pattern
+                               ; table select = $1000 (bit 3) - the image's
+                               ; sprite tiles live there (upload_image),
+                               ; entirely separate from the background
+                               ; pattern table ($0000: font + bg image tiles).
+.endif
     rts
-.endproc
 
 ; Sets the PPU VRAM address (via PPUADDR) to A (high byte) : X (low byte),
 ; then writes PPUSCROLL=(0,0). Per NESDev
@@ -232,17 +251,29 @@ page_loop:
 ; was supplied for this build (IMAGE_TILE_COUNT = 0, set in the generated
 ; res/image.inc), so it's always safe to call unconditionally.
 ;
-; Three pieces, same pattern as upload_font/setup_palette/clear_nametable:
-;  - CHR: image_chr into pattern table tiles $40+ (right after the font's 64
-;    tiles) - padded to whole 256-byte pages (IMAGE_CHR_PAGES) so the upload
-;    loop can page like upload_font instead of tracking a partial final page.
-;  - Palette: image_pal, an 11-byte burst from $3F05 covering background
-;    palettes 1-3 (palette 0 stays the font's black/white, setup_palette) -
-;    see NSF2NES.Core/ImageIncGenerator.cs (BuildPalette) for why 11 bytes of
-;    real data land correctly despite the $3Fx0 mirror bytes in between.
+; Two layers, background then sprites, same upload pattern throughout as
+; upload_font/setup_palette/clear_nametable:
+;  - Background CHR: image_chr into pattern table tiles $40+ (right after the
+;    font's 64 tiles) - padded to whole 256-byte pages (IMAGE_CHR_PAGES) so
+;    the upload loop can page like upload_font instead of tracking a partial
+;    final page.
+;  - Background palette: image_pal, an 11-byte burst from $3F05 covering
+;    background palettes 1-3 (palette 0 stays the font's black/white,
+;    setup_palette) - see NSF2NES.Core/ImageIncGenerator.cs (BuildBgPalette)
+;    for why 11 bytes of real data land correctly despite the $3Fx0 mirror
+;    bytes in between.
 ;  - Nametable + attributes: image_nt (8x8 tiles) and image_attr (the 2x2
 ;    attribute cells those tiles fall into) - see ImageIncGenerator.cs
 ;    (BuildAttributes) for the row/col -> attribute-byte math.
+;  - Sprite CHR: image_spr_chr into pattern table 1 ($1000, see
+;    enable_rendering above) - only present if nes2bpp's second pass actually
+;    used any (IMAGE_SPR_CHR_PAGES, can be 0 even with a valid image).
+;  - Sprite palette: image_spr_pal, the same burst trick as the background
+;    palette but 15 bytes from $3F11 (see ImageIncGenerator.cs,
+;    BuildSprPalette) - sprites don't give up a palette to the font, so all 4
+;    are available.
+;  - OAM: image_oam, always the full 256 bytes (BuildOam) - see the OAM
+;    upload below for why this one is unconditional within this branch.
 ; Not a .proc: ca65's .if can't see a file-scope "=" constant (IMAGE_TILE_COUNT,
 ; from res/image.inc above) from inside a .proc's nested scope ("Constant
 ; expression expected") - same restriction documented on call_nsf_play,
@@ -324,6 +355,65 @@ nt_col_loop:
     sta PPUDATA
     lda image_attr + 3
     sta PPUDATA
+
+    ; Sprite layer: nes2bpp's second pass, painted on top wherever the
+    ; background alone couldn't hit the target color (up to 3 more colors
+    ; per 8x8 cell via sprite priority) - see NSF2NES.Nes2Bpp/README.md "Как
+    ; это работает" and ImageIncGenerator.cs's type doc comment for the
+    ; color-budget math.
+.if IMAGE_SPR_CHR_PAGES > 0
+    lda #$10                  ; sprite pattern table 1 ($1000) - entirely
+    ldx #$00                  ; separate from the background's $0000, so
+    jsr set_vram_addr         ; sprite tiles need no offset (cf. image_chr's
+                               ; +64 above)
+    lda #<image_spr_chr
+    sta str_ptr_lo
+    lda #>image_spr_chr
+    sta str_ptr_hi
+    ldx #IMAGE_SPR_CHR_PAGES
+    ldy #0
+spr_chr_page_loop:
+    lda (str_ptr_lo),y
+    sta PPUDATA
+    iny
+    bne spr_chr_page_loop
+    inc str_ptr_hi
+    dex
+    bne spr_chr_page_loop
+.endif
+
+    ; Sprite palettes $3F10-$3F1F: unlike the background side, sprites don't
+    ; give up palette 0 to the font - see ImageIncGenerator.cs
+    ; (BuildSprPalette) for why the burst starts at $3F11 and is 15 bytes.
+    lda #$3F
+    ldx #$11
+    jsr set_vram_addr
+    ldy #0
+spr_pal_loop:
+    lda image_spr_pal,y
+    sta PPUDATA
+    iny
+    cpy #15
+    bne spr_pal_loop
+
+    ; OAM: direct $2003/$2004 writes, not DMA - the image is static (loaded
+    ; once at boot), so DMA's per-frame speed advantage doesn't apply here.
+    ; image_oam (ImageIncGenerator.cs, BuildOam) is always a full 256 bytes,
+    ; unused entries $FF (off-screen), so this always leaves OAM in a fully
+    ; defined state - required since enable_rendering (above) now turns
+    ; sprites on whenever this branch runs.
+    lda #$00
+    sta OAMADDR
+    lda #<image_oam
+    sta str_ptr_lo
+    lda #>image_oam
+    sta str_ptr_hi
+    ldy #0
+oam_loop:
+    lda (str_ptr_lo),y
+    sta OAMDATA
+    iny
+    bne oam_loop
 
     rts
 .endif

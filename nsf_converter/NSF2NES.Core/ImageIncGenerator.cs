@@ -10,35 +10,70 @@ namespace NSF2NES.Core;
 /// see README.md "How it works" and Mapper31RomBuilder.
 ///
 /// The image is placed in the top-right corner of the screen (rows 0-7,
-/// columns 24-31 - see IMAGE_ROW/IMAGE_COL in ppu.s), entirely outside the
-/// rows core/song.s uses for song/artist/copyright/track text (rows 10-19),
-/// so it never collides with NSF header text regardless of how long that
-/// text is. Converted via <see cref="NSF2NES.Nes2Bpp.Converter"/> (the
-/// nes2bpp PNG-to-CHR tool, ported into this solution as a library) in
-/// background-only mode - the player never initializes OAM/sprites (see
-/// ppu.s enable_rendering).
+/// columns 24-31 - see IMAGE_ROW/IMAGE_COL below and in ppu.s), entirely
+/// outside the rows core/song.s uses for song/artist/copyright/track text
+/// (rows 10-19), so it never collides with NSF header text regardless of how
+/// long that text is.
+///
+/// Converted via <see cref="NSF2NES.Nes2Bpp.Converter"/> (the nes2bpp
+/// PNG-to-CHR tool, ported into this solution as a library) in its normal
+/// two-layer mode - background tiles PLUS a sprite layer painted on top
+/// wherever the background alone can't hit the target color, exactly like
+/// nes2bpp's own full-screen conversion (see nsf_converter/NSF2NES.Nes2Bpp/README.md
+/// "Как это работает"). Background and sprite palettes live in entirely
+/// separate PPU palette RAM ($3F00-$3F0F vs $3F10-$3F1F), so only the
+/// background side needs to give up a palette to the font (see
+/// ImagePaletteBase) - sprites get the full 4-palette budget. Total color
+/// budget: 1 shared backdrop + 3 bg palettes x 3 colors + 4 sprite palettes
+/// x 3 colors = up to 22 colors, close to nes2bpp's usual 25 (13 bg + 12
+/// sprite) full-screen ceiling.
 /// </summary>
 public static class ImageIncGenerator
 {
     public const int ImageTilesW = 8;
     public const int ImageTilesH = 8;
 
+    /// <summary>Screen position (in tiles) - must match IMAGE_ROW/IMAGE_COL in core/ppu.s exactly (sprite OAM coordinates are computed here in C#, not derived at assembly time).</summary>
+    public const int ImageRow = 0;
+    public const int ImageCol = 24;
+
     /// <summary>
     /// Pattern table tiles 0-63 are the font (see res/font.inc FONT_SIZE),
-    /// uploaded first at boot - the image's tiles are placed right after it,
-    /// so it must never touch that reserved range.
+    /// uploaded first at boot - the image's background tiles are placed
+    /// right after it, so it must never touch that reserved range. Sprite
+    /// tiles don't need this offset: they live in the PPU's other pattern
+    /// table (PPUCTRL bit 3 selects $1000 for sprites - see ppu.s
+    /// enable_rendering), which nothing else in this player uses.
     /// </summary>
     public const int FontTileCount = 64;
 
     /// <summary>
     /// Background palette 0 stays the font's black/white (core/ppu.s
-    /// setup_palette) - the image gets its own palettes starting at 1, up to
-    /// the hardware's max of 3 (palettes 1-3).
+    /// setup_palette) - the image's background layer gets its own palettes
+    /// starting at 1, up to the hardware's max of 3 (palettes 1-3). The
+    /// sprite layer has no such reservation (see the type doc comment).
     /// </summary>
     public const int ImagePaletteBase = 1;
     public const int ImageBgPalettes = 4 - ImagePaletteBase;
+    public const int ImageSprPalettes = 4;
 
-    /// <summary>Must match the screen's universal background color (core/ppu.s setup_palette: $0F, black) - <c>$3F00</c> is shared by every background palette on real hardware, so the image can't pick its own.</summary>
+    /// <summary>
+    /// nes2bpp's hardware default (64) is the OAM-wide budget for a whole
+    /// screen; capped lower here because upload_image's CHR data has to fit
+    /// in core/ppu.s's own ROM bank alongside all the player's code (the
+    /// Mapper 31 driver bank is a fixed 4KB, see README.md "Mapper 31:
+    /// driver code must live at $F000") - 64 background tiles (worst case,
+    /// always reachable since the image is exactly 64 cells) plus 64 sprite
+    /// tiles (worst case, adversarial/very noisy source images) overflowed
+    /// that bank by a couple hundred bytes in testing. Halving the sprite
+    /// budget comfortably clears it even in that worst case, and this is a
+    /// 64x64px corner image, not a full screen - real source art needs
+    /// nowhere near 64 corrective sprites in practice (nes2bpp only spends
+    /// one where the background layer's own error there exceeds --min-gain).
+    /// </summary>
+    public const int ImageMaxSprites = 32;
+
+    /// <summary>Must match the screen's universal background color (core/ppu.s setup_palette: $0F, black) - <c>$3F00</c> is shared by every background AND sprite palette on real hardware, so the image can't pick its own.</summary>
     public const int SharedBackdrop = 0x0F;
 
     public readonly record struct Sources(string Inc, string Data);
@@ -47,7 +82,7 @@ public static class ImageIncGenerator
     {
         if (pngPath is null)
         {
-            return new Sources(RenderInc(tileCount: 0, chrPages: 0), RenderEmptyData());
+            return new Sources(RenderInc(bgTileCount: 0, bgChrPages: 0, sprChrPages: 0), RenderEmptyData());
         }
 
         var options = new Options
@@ -56,8 +91,9 @@ public static class ImageIncGenerator
             TilesW = ImageTilesW,
             TilesH = ImageTilesH,
             Fit = "stretch",
-            NoSprites = true,
             BgPalettes = ImageBgPalettes,
+            SprPalettes = ImageSprPalettes,
+            MaxSprites = ImageMaxSprites,
             BgTileLimit = 256 - FontTileCount,
             Backdrop = SharedBackdrop,
         };
@@ -72,17 +108,8 @@ public static class ImageIncGenerator
             throw new InvalidOperationException($"Failed to convert image '{pngPath}': {ex.Message}", ex);
         }
 
-        var chr = new List<byte>();
-        foreach (byte[] tile in result.BgTiles)
-        {
-            chr.AddRange(Writer.PackTile(tile));
-        }
-
-        int chrPages = (chr.Count + 255) / 256;
-        while (chr.Count < chrPages * 256)
-        {
-            chr.Add(0);
-        }
+        List<byte> bgChr = PackPadded(result.BgTiles);
+        List<byte> sprChr = PackPadded(result.SprTiles);
 
         var nametable = new byte[ImageTilesW * ImageTilesH];
         for (int i = 0; i < nametable.Length; i++)
@@ -91,11 +118,29 @@ public static class ImageIncGenerator
         }
 
         byte[] attributes = BuildAttributes(result);
-        byte[] palette = BuildPalette(result);
+        byte[] bgPalette = BuildBgPalette(result);
+        byte[] sprPalette = BuildSprPalette(result);
+        byte[] oam = BuildOam(result);
 
-        string inc = RenderInc(result.BgTiles.Length, chrPages);
-        string data = RenderData(chr, nametable, attributes, palette);
+        string inc = RenderInc(result.BgTiles.Length, bgChr.Count / 256, sprChr.Count / 256);
+        string data = RenderData(bgChr, nametable, attributes, bgPalette, sprChr, sprPalette, oam);
         return new Sources(inc, data);
+    }
+
+    private static List<byte> PackPadded(byte[][] tiles)
+    {
+        var packed = new List<byte>();
+        foreach (byte[] tile in tiles)
+        {
+            packed.AddRange(Writer.PackTile(tile));
+        }
+
+        int pages = (packed.Count + 255) / 256;
+        while (packed.Count < pages * 256)
+        {
+            packed.Add(0);
+        }
+        return packed;
     }
 
     /// <summary>
@@ -136,7 +181,7 @@ public static class ImageIncGenerator
     /// that hardware never reads for rendering, so the 2 filler bytes this
     /// leaves at $3F08/$3F0C are harmless.
     /// </summary>
-    private static byte[] BuildPalette(ConvertResult result)
+    private static byte[] BuildBgPalette(ConvertResult result)
     {
         var pal = new byte[11];
         int w = 0;
@@ -154,16 +199,71 @@ public static class ImageIncGenerator
         return pal;
     }
 
-    private static string RenderInc(int tileCount, int chrPages)
+    /// <summary>
+    /// 15-byte burst for upload_image to write starting at $3F11, covering
+    /// all four sprite palettes (unlike the background side, sprites don't
+    /// give up palette 0 to anything - $3F10-$3F1F is entirely separate PPU
+    /// palette RAM from the background's $3F00-$3F0F). Same mirror-skipping
+    /// shape as BuildBgPalette, just one palette wider.
+    /// </summary>
+    private static byte[] BuildSprPalette(ConvertResult result)
+    {
+        var pal = new byte[15];
+        int w = 0;
+        for (int p = 0; p < ImageSprPalettes; p++)
+        {
+            if (p > 0)
+            {
+                pal[w++] = 0;
+            }
+            for (int k = 0; k < 3; k++)
+            {
+                pal[w++] = p < result.SprPalettes.Count ? (byte)NesPalette.Usable[result.SprPalettes[p][k]] : (byte)0x0F;
+            }
+        }
+        return pal;
+    }
+
+    /// <summary>
+    /// 256-byte OAM shadow (y-1, tile, attr, x - the standard hardware OAM
+    /// layout, same as NSF2NES.Nes2Bpp/Writer.cs's oam.bin), uploaded
+    /// directly via $2003/$2004 (no DMA - the image is static, loaded once
+    /// at boot, so there's no per-frame reason to want DMA's speed). Unused
+    /// entries are $FF (y=$FF is off the bottom of the visible 240-line
+    /// screen - the standard "hide this sprite" convention), and sprite
+    /// coordinates are offset by the image's own screen position
+    /// (ImageRow/ImageCol) since nes2bpp computes them in the image's local
+    /// 0-63px space.
+    /// </summary>
+    private static byte[] BuildOam(ConvertResult result)
+    {
+        var oam = new byte[256];
+        Array.Fill(oam, (byte)0xFF);
+        for (int k = 0; k < result.Oam.Count && k < 64; k++)
+        {
+            (int y, int x, int pal) = result.Oam[k];
+            int screenY = y + ImageRow * 8;
+            int screenX = x + ImageCol * 8;
+            oam[k * 4] = (byte)Math.Max(0, screenY - 1);
+            oam[k * 4 + 1] = (byte)(result.SprMap[k] & 0xFF);
+            oam[k * 4 + 2] = (byte)(pal & 3);
+            oam[k * 4 + 3] = (byte)(screenX & 0xFF);
+        }
+        return oam;
+    }
+
+    private static string RenderInc(int bgTileCount, int bgChrPages, int sprChrPages)
     {
         var sb = new StringBuilder();
         sb.AppendLine("; Generated by NSF2NES.Cli (NSF2NES.Core/ImageIncGenerator.cs) - do not edit by hand.");
         sb.AppendLine("; See image.s for the actual data and core/ppu.s (upload_image) for the loader.");
         sb.AppendLine();
-        sb.AppendLine($"IMAGE_TILE_COUNT = {tileCount}");
-        sb.AppendLine($"IMAGE_CHR_PAGES  = {chrPages}");
+        sb.AppendLine($"IMAGE_TILE_COUNT = {bgTileCount}");
+        sb.AppendLine($"IMAGE_CHR_PAGES  = {bgChrPages}");
+        sb.AppendLine($"IMAGE_SPR_CHR_PAGES = {sprChrPages}");
         sb.AppendLine();
         sb.AppendLine(".import image_chr, image_nt, image_attr, image_pal");
+        sb.AppendLine(".import image_spr_chr, image_spr_pal, image_oam");
         return sb.ToString();
     }
 
@@ -175,33 +275,46 @@ public static class ImageIncGenerator
         sb.AppendLine("; (IMAGE_TILE_COUNT = 0), so these placeholder bytes are never read.");
         sb.AppendLine();
         sb.AppendLine(".export image_chr, image_nt, image_attr, image_pal");
+        sb.AppendLine(".export image_spr_chr, image_spr_pal, image_oam");
         sb.AppendLine();
         sb.AppendLine(".segment \"CODE\"");
-        sb.AppendLine("image_chr:  .byte 0");
-        sb.AppendLine("image_nt:   .byte 0");
-        sb.AppendLine("image_attr: .byte 0");
-        sb.AppendLine("image_pal:  .byte 0");
+        sb.AppendLine("image_chr:      .byte 0");
+        sb.AppendLine("image_nt:       .byte 0");
+        sb.AppendLine("image_attr:     .byte 0");
+        sb.AppendLine("image_pal:      .byte 0");
+        sb.AppendLine("image_spr_chr:  .byte 0");
+        sb.AppendLine("image_spr_pal:  .byte 0");
+        sb.AppendLine("image_oam:      .byte 0");
         return sb.ToString();
     }
 
-    private static string RenderData(List<byte> chr, byte[] nametable, byte[] attributes, byte[] palette)
+    private static string RenderData(
+        List<byte> bgChr, byte[] nametable, byte[] attributes, byte[] bgPalette,
+        List<byte> sprChr, byte[] sprPalette, byte[] oam)
     {
         var sb = new StringBuilder();
         sb.AppendLine("; Generated by NSF2NES.Cli (NSF2NES.Core/ImageIncGenerator.cs) - do not edit by hand.");
-        sb.AppendLine("; PNG -> NES background tiles via NSF2NES.Nes2Bpp (nes_2bpp), uploaded by");
-        sb.AppendLine("; core/ppu.s (upload_image) into the top-right corner of the menu screen.");
+        sb.AppendLine("; PNG -> NES background+sprite tiles via NSF2NES.Nes2Bpp (nes_2bpp), uploaded");
+        sb.AppendLine("; by core/ppu.s (upload_image) into the top-right corner of the menu screen.");
         sb.AppendLine();
         sb.AppendLine(".export image_chr, image_nt, image_attr, image_pal");
+        sb.AppendLine(".export image_spr_chr, image_spr_pal, image_oam");
         sb.AppendLine();
         sb.AppendLine(".segment \"CODE\"");
         sb.AppendLine("image_chr:");
-        AppendBytes(sb, chr);
+        AppendBytes(sb, bgChr);
         sb.AppendLine("image_nt:");
         AppendBytes(sb, nametable);
         sb.AppendLine("image_attr:");
         AppendBytes(sb, attributes);
         sb.AppendLine("image_pal:");
-        AppendBytes(sb, palette);
+        AppendBytes(sb, bgPalette);
+        sb.AppendLine("image_spr_chr:");
+        AppendBytes(sb, sprChr.Count > 0 ? sprChr : [0]);
+        sb.AppendLine("image_spr_pal:");
+        AppendBytes(sb, sprPalette);
+        sb.AppendLine("image_oam:");
+        AppendBytes(sb, oam);
         return sb.ToString();
     }
 
