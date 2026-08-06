@@ -4,17 +4,17 @@ using NSF2NES.Nes2Bpp;
 namespace NSF2NES.Core;
 
 /// <summary>
-/// Converts an optional 64x64 PNG into the two ca65 sources
+/// Converts an optional 128x128 PNG into the two ca65 sources
 /// <c>nes_player/res/image.inc</c> / <c>nes_player/res/image.s</c> that
 /// <c>nes_player/core/ppu.s</c> (<c>upload_image</c>) uploads at boot -
 /// see README.md "How it works" and Mapper31RomBuilder.
 ///
-/// The image is placed on the right side, vertically centered (rows 12-19,
-/// columns 20-27 - see IMAGE_ROW/IMAGE_COL below and in ppu.s). This
-/// overlaps the rows core/song.s uses for artist/copyright/track text (12,
-/// 14, 17 - TEXT_COL=2), just at different columns (2-19 vs 20-27), so it's
-/// only collision-free as long as those NSF header fields don't run past
-/// column 19.
+/// The image is centered on the screen (rows 8-23, columns 8-23 - see
+/// IMAGE_ROW/IMAGE_COL below and in ppu.s). Text now lives entirely outside
+/// those rows (song.s: song/artist/copyright top-left in rows 1/3/5,
+/// TRACK/TIME bottom-center in rows 26/28, all with a 1-tile screen-edge
+/// margin), so there's no text/image collision risk regardless of NSF header
+/// field length.
 ///
 /// Converted via <see cref="NSF2NES.Nes2Bpp.Converter"/> (the nes2bpp
 /// PNG-to-CHR tool, ported into this solution as a library) in its normal
@@ -24,19 +24,26 @@ namespace NSF2NES.Core;
 /// "Как это работает"). Background and sprite palettes live in entirely
 /// separate PPU palette RAM ($3F00-$3F0F vs $3F10-$3F1F), so only the
 /// background side needs to give up a palette to the font (see
-/// ImagePaletteBase) - sprites get the full 4-palette budget. Total color
-/// budget: 1 shared backdrop + 3 bg palettes x 3 colors + 4 sprite palettes
-/// x 3 colors = up to 22 colors, close to nes2bpp's usual 25 (13 bg + 12
-/// sprite) full-screen ceiling.
+/// ImagePaletteBase) - sprites get the full 4-palette budget.
+///
+/// Tile budgets (ImageBgTileLimit/ImageMaxSprites) are much tighter,
+/// relative to the image's 256 cells, than they were for the old 64-cell
+/// (64x64px) image: all of this data still has to fit in core/ppu.s's own
+/// fixed 4KB ROM bank alongside the player's own code (see README.md
+/// "Mapper 31: driver code must live at $F000") - a budget that doesn't
+/// grow just because the image did. In practice this means noticeably more
+/// forced tile reuse (blockier / less detailed) than the 64x64 version got,
+/// especially for busy/detailed source images - see the constants' own doc
+/// comments for the exact numbers this was tuned against.
 /// </summary>
 public static class ImageIncGenerator
 {
-    public const int ImageTilesW = 8;
-    public const int ImageTilesH = 8;
+    public const int ImageTilesW = 16;
+    public const int ImageTilesH = 16;
 
-    /// <summary>Screen position (in tiles) - must match IMAGE_ROW/IMAGE_COL in core/ppu.s exactly (sprite OAM coordinates are computed here in C#, not derived at assembly time). ImageRow must stay a multiple of 4 - see the matching comment on IMAGE_ROW in ppu.s for why.</summary>
-    public const int ImageRow = 12;
-    public const int ImageCol = 20;
+    /// <summary>Screen position (in tiles) - must match IMAGE_ROW/IMAGE_COL in core/ppu.s exactly (sprite OAM coordinates are computed here in C#, not derived at assembly time). Both must stay multiples of 4 - see the matching comment on IMAGE_ROW in ppu.s for why.</summary>
+    public const int ImageRow = 8;
+    public const int ImageCol = 8;
 
     /// <summary>
     /// Pattern table tiles 0-63 are the font (see res/font.inc FONT_SIZE),
@@ -59,20 +66,31 @@ public static class ImageIncGenerator
     public const int ImageSprPalettes = 4;
 
     /// <summary>
-    /// nes2bpp's hardware default (64) is the OAM-wide budget for a whole
-    /// screen; capped lower here because upload_image's CHR data has to fit
-    /// in core/ppu.s's own ROM bank alongside all the player's code (the
-    /// Mapper 31 driver bank is a fixed 4KB, see README.md "Mapper 31:
-    /// driver code must live at $F000") - 64 background tiles (worst case,
-    /// always reachable since the image is exactly 64 cells) plus 64 sprite
-    /// tiles (worst case, adversarial/very noisy source images) overflowed
-    /// that bank by a couple hundred bytes in testing. Halving the sprite
-    /// budget comfortably clears it even in that worst case, and this is a
-    /// 64x64px corner image, not a full screen - real source art needs
-    /// nowhere near 64 corrective sprites in practice (nes2bpp only spends
-    /// one where the background layer's own error there exceeds --min-gain).
+    /// Unlike the old 64x64 image (64 cells, comfortably under the pattern
+    /// table's 192 tiles free after the font), a 128x128 image has 256
+    /// cells - far more than either the pattern table (192 slots) or,
+    /// tighter still, the ROM byte budget can hold. core/ppu.s's CODE
+    /// segment has to hold this data (image_chr) alongside all the player's
+    /// own code in a fixed 4KB bank; 64 background tiles (1024 bytes) plus
+    /// ImageMaxSprites' worth of sprite tiles is what testing found actually
+    /// fits, with margin, even in the worst case (a maximally noisy source
+    /// image that defeats nes2bpp's tile dedup entirely - 96 tiles still
+    /// overflowed the 4KB bank by over 300 bytes). This is a real quality
+    /// trade-off, not just a safety margin: at 64 of 256 cells getting a
+    /// unique tile, most cells necessarily reuse one - expect a noticeably
+    /// blockier result than the old 64x64 image, especially for
+    /// busy/detailed source art.
     /// </summary>
-    public const int ImageMaxSprites = 32;
+    public const int ImageBgTileLimit = 64;
+
+    /// <summary>
+    /// Same ROM-budget reasoning as ImageBgTileLimit, just for the sprite
+    /// layer - nes2bpp's hardware default (64) is the OAM-wide budget for a
+    /// whole screen, but this image's CHR data has to share what little ROM
+    /// space ImageBgTileLimit didn't already spend. Tuned, together with
+    /// ImageBgTileLimit, against the worst case described there.
+    /// </summary>
+    public const int ImageMaxSprites = 16;
 
     /// <summary>Must match the screen's universal background color (core/ppu.s setup_palette: $0F, black) - <c>$3F00</c> is shared by every background AND sprite palette on real hardware, so the image can't pick its own.</summary>
     public const int SharedBackdrop = 0x0F;
@@ -95,7 +113,7 @@ public static class ImageIncGenerator
             BgPalettes = ImageBgPalettes,
             SprPalettes = ImageSprPalettes,
             MaxSprites = ImageMaxSprites,
-            BgTileLimit = 256 - FontTileCount,
+            BgTileLimit = ImageBgTileLimit,
             Backdrop = SharedBackdrop,
         };
 
@@ -148,17 +166,20 @@ public static class ImageIncGenerator
     /// One attribute byte per 32x32px cell (4x4 tiles), packing four 16x16px
     /// quadrants (2x2 tiles) at 2 bits each - the same convention
     /// NSF2NES.Nes2Bpp/Writer.cs uses for the full-screen case, restricted
-    /// here to the image's own 2x2 cells (BlockW/BlockH are always 4 for an
-    /// 8x8-tile image) and offset by ImagePaletteBase so the image never
-    /// picks background palette 0 (reserved for text).
+    /// here to the image's own 4x4 grid of cells (BlockW/BlockH are always 8
+    /// for a 16x16-tile image, i.e. 4x4 attribute cells of 2x2 blocks each)
+    /// and offset by ImagePaletteBase so the image never picks background
+    /// palette 0 (reserved for text). Emitted row-major (cell (0,0), (0,1),
+    /// (0,2), (0,3), (1,0), ...) to match upload_image's attribute loop
+    /// (ppu.s), which walks it 4 bytes at a time per attribute-table row.
     /// </summary>
     private static byte[] BuildAttributes(ConvertResult result)
     {
-        var attr = new byte[4];
+        var attr = new byte[16];
         (int dy, int dx)[] quadrants = [(0, 0), (0, 1), (1, 0), (1, 1)];
-        for (int ay = 0; ay < 2; ay++)
+        for (int ay = 0; ay < 4; ay++)
         {
-            for (int ax = 0; ax < 2; ax++)
+            for (int ax = 0; ax < 4; ax++)
             {
                 int v = 0;
                 for (int q = 0; q < 4; q++)
@@ -168,7 +189,7 @@ public static class ImageIncGenerator
                     int pal = result.BlkAssign[by * result.BlockW + bx];
                     v |= (ImagePaletteBase + pal) << (q * 2);
                 }
-                attr[ay * 2 + ax] = (byte)v;
+                attr[ay * 4 + ax] = (byte)v;
             }
         }
         return attr;
@@ -234,7 +255,7 @@ public static class ImageIncGenerator
     /// screen - the standard "hide this sprite" convention), and sprite
     /// coordinates are offset by the image's own screen position
     /// (ImageRow/ImageCol) since nes2bpp computes them in the image's local
-    /// 0-63px space.
+    /// 0-127px space.
     /// </summary>
     private static byte[] BuildOam(ConvertResult result)
     {
@@ -296,7 +317,7 @@ public static class ImageIncGenerator
         var sb = new StringBuilder();
         sb.AppendLine("; Generated by NSF2NES.Cli (NSF2NES.Core/ImageIncGenerator.cs) - do not edit by hand.");
         sb.AppendLine("; PNG -> NES background+sprite tiles via NSF2NES.Nes2Bpp (nes_2bpp), uploaded");
-        sb.AppendLine("; by core/ppu.s (upload_image) into the top-right corner of the menu screen.");
+        sb.AppendLine("; by core/ppu.s (upload_image) centered on the menu screen.");
         sb.AppendLine();
         sb.AppendLine(".export image_chr, image_nt, image_attr, image_pal");
         sb.AppendLine(".export image_spr_chr, image_spr_pal, image_oam");

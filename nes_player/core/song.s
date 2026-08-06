@@ -3,10 +3,24 @@
 
 .include "ppu_regs.inc"
 
-TRACK_ROW = 17
-TEXT_COL  = 2
+; Layout: 1-tile margin from every screen edge (32x30 tiles). Song/artist/
+; copyright top-left (rows 1/3/5, TEXT_COL); TRACK/TIME bottom-center (rows
+; 26/28, their own *_COL below) - see core/ppu.s (IMAGE_ROW/IMAGE_COL, rows
+; 8-23) for the centered --image PNG this leaves the whole vertical middle of
+; the screen free for.
+TEXT_COL  = 1
+TRACK_ROW = 26
 TIMER_ROW = TRACK_ROW + 2 ; leaves one blank row, same spacing as the
-                          ; song/artist/copyright block above (rows 10/12/14)
+                          ; song/artist/copyright block above (rows 1/3/5)
+
+SCREEN_CENTER_COL = 16   ; 32 tiles / 2
+
+TIME_TEXT_WIDTH = 10 ; "TIME " + "mm" + ":" + "ss" - always exactly this
+                      ; width, same zero-padding guarantee print_decimal
+                      ; (decimal.s) gives TRACK_COL (main.s) its exactness,
+                      ; as long as a track doesn't play for 100+ minutes
+                      ; straight
+TIME_COL = SCREEN_CENTER_COL - (TIME_TEXT_WIDTH / 2)
 
 .importzp current_song, track_changed
 .importzp str_ptr_lo, str_ptr_hi
@@ -14,6 +28,7 @@ TIMER_ROW = TRACK_ROW + 2 ; leaves one blank row, same spacing as the
 .importzp timer_frames, timer_seconds, timer_minutes
 .importzp NSF_STARTING_SONG, NSF_TOTAL_SONGS
 .importzp PPUCTRL_NMI_OFF
+.importzp TRACK_COL ; computed in main.s - see its own comment for why
 .import song_name_str, artist_str, copyright_str
 .import ppu_goto, print_string, ascii_to_tile, enable_rendering, wait_vblank
 .import set_ppu_ctrl
@@ -31,7 +46,7 @@ timer_label: .byte "TIME ", 0
 ; the NSF header only has one of each for the whole file (only the track
 ; number, drawn separately by draw_track_number, changes on a track switch).
 .proc print_song_info
-    lda #10
+    lda #1
     ldx #TEXT_COL
     jsr ppu_goto
     lda #<song_name_str
@@ -40,7 +55,7 @@ timer_label: .byte "TIME ", 0
     sta str_ptr_hi
     jsr print_string
 
-    lda #12
+    lda #3
     ldx #TEXT_COL
     jsr ppu_goto
     lda #<artist_str
@@ -49,7 +64,7 @@ timer_label: .byte "TIME ", 0
     sta str_ptr_hi
     jsr print_string
 
-    lda #14
+    lda #5
     ldx #TEXT_COL
     jsr ppu_goto
     lda #<copyright_str
@@ -149,7 +164,7 @@ timer_label: .byte "TIME ", 0
 
 .proc draw_track_number
     lda #TRACK_ROW
-    ldx #TEXT_COL
+    ldx #TRACK_COL
     jsr ppu_goto
 
     lda #<track_label
@@ -178,7 +193,7 @@ timer_label: .byte "TIME ", 0
 ; draw_track_number.
 .proc draw_timer
     lda #TIMER_ROW
-    ldx #TEXT_COL
+    ldx #TIME_COL
     jsr ppu_goto
 
     lda #<timer_label

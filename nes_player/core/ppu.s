@@ -15,24 +15,35 @@
 .exportzp PPUCTRL_NMI_OFF
 
 ; Screen position (in tiles) of the optional --image PNG (see
-; NSF2NES.Core/ImageIncGenerator.cs) - right side, vertically centered on the
-; 30-row screen (rows 12-19). Both must stay multiples of 4: the
-; attribute-table writes in upload_image below are hardcoded to the two
-; 4-tile-row/4-tile-col cells this produces ($23DD/$23E5) - a non-multiple
-; would split the image across a third attribute cell shared with whatever's
-; outside the image, which those two hardcoded writes don't account for.
-; IMAGE_COL must independently match ImageIncGenerator.cs's ImageCol (sprite
-; OAM coordinates are computed there in C#, not derived at assembly time) -
-; the two drifting apart shifts the sprite layer sideways relative to the
+; NSF2NES.Core/ImageIncGenerator.cs) - 16x16 tiles (128x128px), centered on
+; the 32x30 screen. Exact math center is (32-16)/2=8 columns, (30-16)/2=7
+; rows; row is nudged to 8 (multiple of 4, see below) since 7 isn't reachable
+; - 8 rows above the image, 6 below, close enough to centered that the
+; 1-tile difference isn't visually meaningful.
+;
+; Both must stay multiples of 4: the attribute-table writes in upload_image
+; below walk a 4x4 grid of attribute cells starting at IMAGE_ATTR_BASE, and
+; that math (see IMAGE_ATTR_BASE) assumes the image's own 4x4-tile attribute
+; cells never straddle a boundary shared with anything outside the image -
+; true only when both IMAGE_ROW and IMAGE_COL are multiples of 4. IMAGE_COL
+; must independently match ImageIncGenerator.cs's ImageCol (sprite OAM
+; coordinates are computed there in C#, not derived at assembly time) - the
+; two drifting apart shifts the sprite layer sideways relative to the
 ; background tiles it's meant to sit on top of.
 ;
-; This row range overlaps song.s's artist/copyright/track text rows (12, 14,
-; 17 - TEXT_COL=2) in the same rows, just different columns (2-19 vs 20-27):
-; safe as long as those NSF header fields don't run past column 19, but
-; unlike the old top-right placement (rows 0-7) this is no longer collision-
-; proof against arbitrarily long header text.
-IMAGE_ROW = 12
-IMAGE_COL = 20
+; song.s's song/artist/copyright text now lives in rows 1/3/5 (top-left) and
+; TRACK/TIME in rows 26/28 (bottom-center) - both comfortably outside this
+; image's rows 8-23, so there's no text/image collision risk at all anymore
+; (unlike the old right-center placement, which shared rows with the text
+; block and depended on header fields staying short).
+IMAGE_ROW = 8
+IMAGE_COL = 8
+
+; Base VRAM address of the image's top-left attribute cell: attribute table
+; starts at $23C0, 8 cells per row, cell (ay,ax) = row/4, col/4 - see
+; upload_image's attribute loop below, which walks a 4x4 block of cells
+; starting here.
+IMAGE_ATTR_BASE = $23C0 + (IMAGE_ROW / 4) * 8 + (IMAGE_COL / 4)
 
 ; The non-NMI bits of PPUCTRL, used whenever a caller needs NMI off but must
 ; preserve bit 3 (sprite pattern table select, $1000 when the --image PNG has
@@ -276,10 +287,10 @@ page_loop:
 .endproc
 
 ; Uploads the optional --image PNG (NSF2NES.Cli, converted by
-; NSF2NES.Core/ImageIncGenerator.cs via NSF2NES.Nes2Bpp) into the top-right
-; corner of the screen (IMAGE_ROW/IMAGE_COL above) - a no-op when no image
-; was supplied for this build (IMAGE_TILE_COUNT = 0, set in the generated
-; res/image.inc), so it's always safe to call unconditionally.
+; NSF2NES.Core/ImageIncGenerator.cs via NSF2NES.Nes2Bpp) centered on the
+; screen (IMAGE_ROW/IMAGE_COL above) - a no-op when no image was supplied for
+; this build (IMAGE_TILE_COUNT = 0, set in the generated res/image.inc), so
+; it's always safe to call unconditionally.
 ;
 ; Two layers, background then sprites, same upload pattern throughout as
 ; upload_font/setup_palette/clear_nametable:
@@ -292,7 +303,7 @@ page_loop:
 ;    setup_palette) - see NSF2NES.Core/ImageIncGenerator.cs (BuildBgPalette)
 ;    for why 11 bytes of real data land correctly despite the $3Fx0 mirror
 ;    bytes in between.
-;  - Nametable + attributes: image_nt (8x8 tiles) and image_attr (the 2x2
+;  - Nametable + attributes: image_nt (16x16 tiles) and image_attr (the 4x4
 ;    attribute cells those tiles fall into) - see ImageIncGenerator.cs
 ;    (BuildAttributes) for the row/col -> attribute-byte math.
 ;  - Sprite CHR: image_spr_chr into pattern table 1 ($1000, see
@@ -355,9 +366,10 @@ nt_row_loop:
     lda image_row
     asl a
     asl a
-    asl a                      ; row * 8 = offset into image_nt
+    asl a
+    asl a                      ; row * 16 = offset into image_nt
     tay
-    ldx #8
+    ldx #16
 nt_col_loop:
     lda image_nt,y
     sta PPUDATA
@@ -367,24 +379,42 @@ nt_col_loop:
 
     inc image_row
     lda image_row
-    cmp #8
+    cmp #16
     bne nt_row_loop
 
-    lda #$23                   ; attribute cells for rows 12-15 (IMAGE_ROW=12
-    ldx #$DD                   ; -> ay=3): $23C0 + 3*8 + col5 (IMAGE_COL=20
-    jsr set_vram_addr          ; -> col/4=5) = $23DD
-    lda image_attr + 0
-    sta PPUDATA
-    lda image_attr + 1
-    sta PPUDATA
-
-    lda #$23                   ; attribute cells for rows 16-19 (ay=4):
-    ldx #$E5                   ; $23C0 + 4*8 + col5 = $23E5
+    ; Attribute table: 4x4 cells starting at IMAGE_ATTR_BASE (above), one
+    ; cell-row (4 bytes) per PPUADDR reset since cell rows aren't contiguous
+    ; VRAM (each jumps 8 addresses, the attribute table's row stride, while
+    ; only 4 of those 8 belong to this image).
+    lda #$00
+    sta image_row              ; reused as the attribute-row counter (0-3)
+attr_row_loop:
+    lda image_row
+    asl a
+    asl a
+    asl a                      ; row * 8 = attribute table row stride
+    clc
+    adc #<IMAGE_ATTR_BASE      ; no hi-byte carry handling: verified for
+    tax                        ; IMAGE_ROW/IMAGE_COL above that <IMAGE_ATTR_BASE
+    lda #>IMAGE_ATTR_BASE      ; + (3*8) never crosses a page boundary
     jsr set_vram_addr
-    lda image_attr + 2
+
+    lda image_row
+    asl a
+    asl a                      ; row * 4 = offset into image_attr
+    tay
+    ldx #4
+attr_col_loop:
+    lda image_attr,y
     sta PPUDATA
-    lda image_attr + 3
-    sta PPUDATA
+    iny
+    dex
+    bne attr_col_loop
+
+    inc image_row
+    lda image_row
+    cmp #4
+    bne attr_row_loop
 
     ; Sprite layer: nes2bpp's second pass, painted on top wherever the
     ; background alone couldn't hit the target color (up to 3 more colors

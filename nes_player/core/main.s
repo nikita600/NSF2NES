@@ -95,6 +95,29 @@
 .exportzp NSF_STARTING_SONG, NSF_TOTAL_SONGS
 .export song_name_str, artist_str, copyright_str
 
+; TRACK_COL: the centered starting column for song.s's "TRACK cur/total"
+; line - computed here, not in song.s, because it depends on NSF_TOTAL_SONGS
+; (a same-file "=" constant only here, where song.inc above is .include'd;
+; song.s only ever sees it via .importzp, and ca65's .if can't evaluate a
+; cross-file import - same restriction as NSF_PLAY_NEEDS_REG7_SWAP above).
+;
+; print_decimal (decimal.s) always emits exactly 2 digits for 0-99
+; (zero-padded) and 3 for 100-255, so - unlike a naive "count digits of the
+; current value" - this is the *exact* rendered width of "TRACK " +
+; current_song + "/" + NSF_TOTAL_SONGS for any current_song in
+; 1..NSF_TOTAL_SONGS, not an approximation: current_song and NSF_TOTAL_SONGS
+; always render at the same digit width as each other (both clamped to the
+; same 2-or-3-digit floor), so centering on NSF_TOTAL_SONGS's width alone
+; already accounts for current_song too.
+.if NSF_TOTAL_SONGS >= 100
+TRACK_DIGITS = 3
+.else
+TRACK_DIGITS = 2
+.endif
+TRACK_TEXT_WIDTH = 6 + TRACK_DIGITS + 1 + TRACK_DIGITS ; "TRACK " + cur + "/" + total
+TRACK_COL = 16 - (TRACK_TEXT_WIDTH / 2)                ; 16 = 32-tile screen width / 2
+.exportzp TRACK_COL
+
 .segment "HEADER"
     .byte "NES", $1A       ; iNES magic
     .byte NSF_PRG_ROM_UNITS ; PRG-ROM size in 16KB units, sized per NSF at
