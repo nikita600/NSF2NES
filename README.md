@@ -165,14 +165,16 @@ on exit) before/after `call_nsf_play`, since 6502 hardware only auto-saves
 PC and the status flags across an interrupt - without this, an NMI landing
 mid-instruction-sequence in whatever it interrupted would leave that code's
 registers clobbered once it resumed. And controller reading plus
-Start/Select edge-detection live in `nmi_handler` too, not in the main
-loop - an earlier version had the main loop free-running (not vblank-gated)
-and reading the controller thousands of times a frame itself, which
-occasionally fired `next_track`/`prev_track` more than once for a single
-physical button press (a track restarting repeatedly while held). Doing it
-once per vblank, atomically, inside NMI - which is how the main loop worked
-before Play moved there - avoids both problems. The main loop now only
-reacts to the `track_changed` flag `next_track`/`prev_track` set.
+Left/Right/Start edge-detection live in `nmi_handler` too, not in the
+main loop - an earlier version had the main loop free-running (not
+vblank-gated) and reading the controller thousands of times a frame itself,
+which occasionally fired `next_track`/`prev_track` more than once for a
+single physical button press (a track restarting repeatedly while held).
+Doing it once per vblank, atomically, inside NMI - which is how the main
+loop worked before Play moved there - avoids both problems. The main loop
+now only reacts to the `track_changed` flag Left/Right/Start set and the
+`status_changed` flag Start sets when it stops a playing track (see
+`core/input.s`).
 
 `call_nsf_play` only does the same pre-swap when `NSF_PLAY_ADDR` *itself*
 needs it (`NSF_PLAY_NEEDS_REG7_SWAP`, computed in `SongIncGenerator.cs` from
@@ -244,13 +246,20 @@ parses the NSF header, generates `nes_player/core/song.inc`
 (`NSF2NES.Core/Mapper31CfgGenerator.cs`), and invokes `ca65`/`ld65`
 (`NSF2NES.Core/Mapper31RomBuilder.cs`) to produce a `.nes`. Small,
 non-bankswitched builds have been verified to actually play in Mesen,
-including switching tracks: Start/Select on controller 1 advance/rewind
-through the NSF's songs (wrapping at `NSF_TOTAL_SONGS`) by re-calling
-`NSF_INIT_ADDR` — see `nmi_handler`/`init_current_song` and `call_nsf_init` in
-`core/main.s`. It shows the song/artist/copyright, current track number, and
-an elapsed-time-on-track counter (`mm:ss`, resets on track switch — see
-`song.s`'s `draw_timer`/`init_current_song` and `main.s`'s `nmi_handler`) on
-screen; there's no selectable track *list* yet. `song.inc`,
+including switching tracks: Left/Right on controller 1 advance/rewind
+through the NSF's songs (wrapping at `NSF_TOTAL_SONGS`) and start the new one
+playing (re-calling `NSF_INIT_ADDR`); Start toggles play/stop — while
+playing it stops (mutes the APU, no `NSF_INIT_ADDR` call), while stopped it
+restarts the current track from the beginning (`NSF_INIT_ADDR` again) — see
+`nmi_handler`/`init_current_song`/`call_nsf_init` in
+`core/main.s`/`core/song.s` and `check_start_button` in `core/input.s`.
+Nothing plays until the first Left/Right/Start press after boot, and
+stopping never resumes from where it left off — only restarts. It shows the
+song/artist/copyright, current track number, an elapsed-time-on-track
+counter (`mm:ss`, resets on track switch — see `song.s`'s
+`draw_timer`/`init_current_song` and `main.s`'s `nmi_handler`), and a
+STOP/PLAY status line (`song.s`'s `draw_status`) on screen; there's no
+selectable track *list* yet. `song.inc`,
 `mappers/mapper31.cfg`, `res/image.inc`, and `res/image.s` are all build
 artifacts now — gitignored, regenerated on every conversion
 (`mapper31.cfg` by `NSF2NES.Core/Mapper31CfgGenerator.cs`, sized to the NSF
@@ -360,7 +369,7 @@ for image data at all).
   31's bank-select registers can't be read back to detect such a write. See
   "Mapper 31: driver code must live at $F000" for why this is expected to be
   a narrow case in practice.
-- Track switching (Start/Select) on *Monster in my Pocket* specifically is
+- Track switching (Left/Right) on *Monster in my Pocket* specifically is
   still unreliable - it can leave playback broken after a switch, and the
   frequency/exact symptom has varied across attempted fixes (bankswitch
   register reset before Init and RAM clearing before Init both helped some
@@ -387,8 +396,9 @@ for image data at all).
 
 - **V1** — NSF 1.0/2.0 parsing ✅, mapper table above (Mapper 31 generation ✅,
   others not implemented), static bankswitch ✅, dynamic bankswitch / larger
-  PRG data on Mapper 31 ✅, track switching (Start/Select) ✅, on-screen "Now
-  Playing" display (title/artist/copyright, current track number) ✅,
+  PRG data on Mapper 31 ✅, track switching (Left/Right) and play/stop
+  toggle + restart (Start) ✅, on-screen "Now Playing" display
+  (title/artist/copyright, current track number, play/stop status) ✅,
   selectable on-screen track list — not started.
 - **V2** — dynamic bankswitch translation for expansion-chip targets,
   NSFe metadata/playlists, simple audio visualizer.

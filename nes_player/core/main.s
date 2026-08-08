@@ -2,19 +2,27 @@
 ; audio) target.
 ;
 ; Boots into a static "Now Playing" screen (song name / artist / copyright /
-; track number) and plays NSF_STARTING_SONG via NMI-driven calls to
-; NSF_PLAY_ADDR - real NSF sound engines were written expecting a
-; hardware-precise, once-per-vblank call, and calling Play from a software
-; poll loop instead measurably dragged the tempo on a real bankswitching NSF
-; (some Play routines' own pacing logic assumes the NMI-exact cadence).
-; Start/Select on controller 1 switch to the next/previous track (wrapping
-; at NSF_TOTAL_SONGS), re-calling NSF_INIT_ADDR and redrawing the track
-; number - song name/artist/copyright never change, since the NSF header
-; only has one of each for the whole file. Controller reading and edge
-; detection also happen in NMI, once per vblank (see nmi_handler) - a
-; free-running main-loop poll reading it thousands of times a frame instead
-; occasionally double-fired a track switch while a button was held. See
-; README.md "How it works".
+; track number / status) with nothing playing yet (player_state -
+; PLAYER_STOPPED - see below): NSF_INIT_ADDR is never called at boot, only at
+; the first Left/Right/Start press, so nmi_handler must not call
+; NSF_PLAY_ADDR before that either (see the player_state check in
+; nmi_handler below). Once playing, NSF_PLAY_ADDR is driven by NMI - real NSF
+; sound engines were written expecting a hardware-precise, once-per-vblank
+; call, and calling Play from a software poll loop instead measurably
+; dragged the tempo on a real bankswitching NSF (some Play routines' own
+; pacing logic assumes the NMI-exact cadence).
+; Left/Right on controller 1 switch to the next/previous track (wrapping at
+; NSF_TOTAL_SONGS) and start it playing, re-calling NSF_INIT_ADDR and
+; redrawing the track number - song name/artist/copyright never change,
+; since the NSF header only has one of each for the whole file. Start
+; toggles play/stop: while playing, it stops (mutes the APU, stops calling
+; NSF_PLAY_ADDR, no NSF_INIT_ADDR call - see input.s's check_start_button
+; and apu.s's apu_mute); while stopped, it restarts the current track from
+; the beginning (same NSF_INIT_ADDR re-call as Left/Right, current_song
+; unchanged). Controller reading and edge detection happen in NMI, once per
+; vblank (see nmi_handler) - a free-running main-loop poll reading it
+; thousands of times a frame instead occasionally double-fired a track
+; switch while a button was held. See README.md "How it works".
 ;
 ; NSF_INIT_ADDR/NSF_PLAY_ADDR may themselves live inside $F000-$FFFF
 ; (verified against a real NSF that does, *Monster in my Pocket*), the same
@@ -79,8 +87,9 @@
 .importzp PPUCTRL_NMI_OFF
 .import upload_font, setup_palette, clear_nametable, upload_image
 .import init_apu
-.import print_song_info, start_song, handle_track_switch, draw_timer
-.import read_controller, check_start_button, check_select_button
+.import print_song_info, start_song, handle_track_switch, draw_timer, draw_status
+.import read_controller, check_start_button
+.import check_left_button, check_right_button
 
 ; NSF_STARTING_SONG/NSF_TOTAL_SONGS and the song metadata strings come from
 ; song.inc (above) - exported here so input.s/song.s can .import them
@@ -94,6 +103,18 @@
 ; immediate.
 .exportzp NSF_STARTING_SONG, NSF_TOTAL_SONGS, NSF_IMAGE_BANK
 .export song_name_str, artist_str, copyright_str
+
+; Player state machine: STOPPED holds from boot until the first Left/Right/
+; Start press (no track has had NSF_INIT_ADDR called yet, so nmi_handler
+; must not call call_nsf_play - see below), and again any time Start stops
+; an already-playing track (input.s's check_start_button, no Init call -
+; just APU mute + skipping Play). PLAYING is only ever entered from song.s's
+; init_current_song, after a real Init call - never set directly from a
+; button handler mid-NMI, so call_nsf_play is never reachable before some
+; Init has actually run at least once.
+PLAYER_STOPPED = 0
+PLAYER_PLAYING = 1
+.exportzp PLAYER_STOPPED, PLAYER_PLAYING
 
 ; TRACK_COL: the centered starting column for song.s's "TRACK cur/total"
 ; line - computed here, not in song.s, because it depends on NSF_TOTAL_SONGS
@@ -177,12 +198,43 @@ timer_seconds:     .res 1  ; 0-59, rolls into timer_minutes
 timer_minutes:     .res 1
 timer_changed:     .res 1  ; set by nmi_handler once a second, consumed by main_loop - same pattern as track_changed
 
+; player_state: see PLAYER_STOPPED/PLAYING above. status_changed: set by
+; check_start_button (input.s) when it stops an already-playing track
+; without going through track_changed (i.e. no Init call, just a state flip)
+; - consumed by main_loop below to redraw the status line, same deferred-to-
+; vblank pattern as track_changed/timer_changed. init_current_song (song.s)
+; draws the status line itself as part of its own already-vblank-synced
+; redraw on every track switch/restart, and clears this flag there too, so a
+; stop that raced right before a track switch doesn't cause a redundant
+; second redraw.
+player_state:      .res 1
+status_changed:    .res 1
+
+; Scratch byte for read_controller's (input.s) double-read validation - see
+; there for why a single $4016 read isn't trusted on its own.
+controller_read_a: .res 1
+
+; Scratch for upload_image's (ppu.s) per-block attribute read-modify-write
+; loop - boot-only, like image_row above, not meaningful once boot finishes.
+; See ppu.s for what each one holds.
+attr_block_row:    .res 1
+attr_block_col:    .res 1
+attr_screen_row:   .res 1
+attr_screen_col:   .res 1
+attr_lo:           .res 1
+attr_quadrant:     .res 1
+attr_byte:         .res 1
+
 .exportzp current_song, track_changed, controller_state, controller_prev
 .exportzp str_ptr_lo, str_ptr_hi, nt_lo, nt_hi
 .exportzp dec100, dec10, dec1
 .exportzp nsf_init_a, nsf_init_x, nsf_init_y
 .exportzp image_row
 .exportzp timer_frames, timer_seconds, timer_minutes, timer_changed
+.exportzp player_state, status_changed
+.exportzp controller_read_a
+.exportzp attr_block_row, attr_block_col, attr_screen_row, attr_screen_col
+.exportzp attr_lo, attr_quadrant, attr_byte
 
 .segment "CODE"
 
@@ -246,21 +298,53 @@ clear_ram:
     jmp main_loop
 .endproc
 
-; Reacts to two flags nmi_handler (below) sets: track_changed (set by
-; next_track/prev_track in input.s - see there for why controller reading and
-; edge-detection moved back into NMI) and timer_changed (set once a real
-; second has elapsed). Both the actual track switch (handle_track_switch,
-; song.s) and the timer redraw (draw_timer, song.s) need PPU writes gated on
-; a fresh vblank edge - see set_vram_addr (ppu.s) and handle_track_switch for
-; why that can't happen from inside nmi_handler itself. Track switches take
-; priority when both are pending in the same pass, but that's incidental
-; (handle_track_switch's own wait_vblank + call_nsf_init already takes long
-; enough that the timer's up-to-1-second slack is never actually visible).
+; Reacts to three flags nmi_handler (below) sets: track_changed (set by
+; next_track/prev_track/check_start_button in input.s - see there for why
+; controller reading and edge-detection moved back into NMI), status_changed
+; (set by check_start_button when it stops an already-playing track), and
+; timer_changed (set once a real second has elapsed). All three need PPU
+; writes gated on a fresh vblank edge - see set_vram_addr (ppu.s) and
+; handle_track_switch for why that can't happen from inside nmi_handler
+; itself. track_changed takes priority over the other two when more than one
+; is pending in the same pass, but that's incidental (handle_track_switch's
+; own wait_vblank + call_nsf_init already takes long enough that the
+; others' at-most-one-pass slack is never actually visible).
 .proc main_loop
 loop:
     lda track_changed
-    beq check_timer
+    beq check_status
     jsr handle_track_switch
+    jmp loop
+check_status:
+    ; Stopping a playing track via Start (input.s's check_start_button) - the
+    ; only player_state transition that doesn't already go through
+    ; handle_track_switch's own vblank-synced redraw, so it needs this
+    ; separate deferred-redraw branch, same shape as check_timer below. Also
+    ; redraws the timer: check_start_button already zeroed timer_frames/
+    ; seconds/minutes, so this is what actually shows 0:00 on screen instead
+    ; of leaving the last-played elapsed time displayed.
+    ;
+    ; wait_vblank, not the cheaper sync_vblank this briefly used: sync_vblank
+    ; assumed PPUSTATUS already showing vblank meant enough of it was still
+    ; left to draw into, but call_nsf_play's cost (above) is unbounded - on a
+    ; frame where it ate most of the ~2273-cycle budget, only a handful of
+    ; cycles could be left by the time nmi_handler returns here, nowhere
+    ; near enough for draw_status+draw_timer, and sync_vblank would still say
+    ; go. That showed up as an intermittent scroll tear with no fixed
+    ; pattern - exactly the class of bug wait_vblank's guaranteed-fresh-edge
+    ; wait exists to prevent (see wait_vblank, ppu.s). The up-to-a-frame
+    ; stall this costs is the real price of that guarantee, not a bug.
+    lda status_changed
+    beq check_timer
+    lda #$00
+    sta status_changed
+
+    lda #PPUCTRL_NMI_OFF
+    jsr set_ppu_ctrl
+    jsr wait_vblank
+    jsr draw_status
+    jsr draw_timer
+    jsr enable_rendering
     jmp loop
 check_timer:
     lda timer_changed
@@ -280,6 +364,11 @@ check_timer:
                                 ; eat enough of the vblank window that
                                 ; draw_timer's PPUDATA writes spill into
                                 ; active rendering, tearing that frame.
+                                ; wait_vblank, not sync_vblank - see the
+                                ; comment on check_status above for why that
+                                ; was reverted (call_nsf_play's unbounded
+                                ; cost makes "already in vblank" alone an
+                                ; unsafe signal that enough of it is left).
     jsr set_ppu_ctrl
     jsr wait_vblank
     jsr draw_timer
@@ -298,17 +387,17 @@ check_timer:
 ; Hardware only auto-saves/restores PC and the status flags across an
 ; interrupt - A/X/Y are NOT preserved, so NMI must save them itself.
 ;
-; Controller reading and Start/Select edge-detection live here, not in
-; main_loop, and run once per real vblank, atomically (nothing else touches
-; controller_state/controller_prev, and NMI can't preempt itself): an
-; earlier version had main_loop free-running (not vblank-gated) and reading
-; the controller thousands of times a frame, calling next_track/prev_track
-; itself - confirmed to occasionally fire next_track/prev_track more than
-; once per physical button press (a track would restart repeatedly while
-; the button was held). Moving this back into NMI matches how the ripped
-; game's own engine expected to be driven (once per vblank) and removes the
-; free-running loop entirely - main_loop now only reacts to the
-; track_changed flag next_track/prev_track (input.s) set here.
+; Controller reading and Left/Right/Start edge-detection live here, not in
+; main_loop, and run once per real vblank, atomically (nothing else
+; touches controller_state/controller_prev, and NMI can't preempt itself):
+; an earlier version had main_loop free-running (not vblank-gated) and
+; reading the controller thousands of times a frame, calling
+; next_track/prev_track itself - confirmed to occasionally fire
+; next_track/prev_track more than once per physical button press (a track
+; would restart repeatedly while the button was held). Moving this back
+; into NMI matches how the ripped game's own engine expected to be driven
+; (once per vblank) and removes the free-running loop entirely - main_loop
+; now only reacts to the track_changed/status_changed flags set here.
 ;
 ; Deliberately does no VRAM/PPUDATA work of any kind (beyond what
 ; call_nsf_play's ripped audio code might do on its own): nmi_handler's real
@@ -343,10 +432,23 @@ check_timer:
     lda #$00
     sta OAMADDR
 
+    ; Only run the song's own Play routine while actually playing - at boot
+    ; (PLAYER_STOPPED) NSF_INIT_ADDR has never been called for any song yet,
+    ; and calling Play before any Init is undefined per the NSF spec (real
+    ; engines assume Init has already set up their internal state); while
+    ; stopped (Start toggled it off), skipping this is what actually keeps
+    ; the engine's note timers frozen (apu_mute, called from
+    ; check_start_button below, silences the hardware channels, but only
+    ; skipping Play stops the engine driving them further).
+    lda player_state
+    cmp #PLAYER_PLAYING
+    bne skip_play
     jsr call_nsf_play
+skip_play:
     jsr read_controller
     jsr check_start_button
-    jsr check_select_button
+    jsr check_left_button
+    jsr check_right_button
 
     lda controller_state
     sta controller_prev
@@ -359,6 +461,17 @@ check_timer:
     ; PPU registers itself, so it's safe here despite nmi_handler's own
     ; "no PPU work" rule above (that rule is about the shared vblank-cycle
     ; budget with call_nsf_play and about VRAM writes specifically).
+    ;
+    ; Only ticks while actually playing - otherwise a stopped track's
+    ; displayed time kept climbing even though nothing was playing.
+    ; check_start_button (input.s) zeroes timer_frames/seconds/minutes right
+    ; when it stops a track, so skipping the tick here is what keeps the
+    ; display frozen at 0:00 afterward instead of resuming from wherever it
+    ; left off.
+    lda player_state
+    cmp #PLAYER_PLAYING
+    bne timer_tick_done
+
     inc timer_frames
     lda timer_frames
     cmp #60

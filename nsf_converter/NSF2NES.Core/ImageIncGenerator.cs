@@ -9,8 +9,8 @@ namespace NSF2NES.Core;
 /// <c>nes_player/core/ppu.s</c> (<c>upload_image</c>) uploads at boot -
 /// see README.md "How it works" and Mapper31RomBuilder.
 ///
-/// The image is centered on the screen (rows 8-23, columns 8-23 - see
-/// IMAGE_ROW/IMAGE_COL below and in ppu.s). Text now lives entirely outside
+/// The image sits near-centered on the screen (rows 7-22, columns 8-23 -
+/// see IMAGE_ROW/IMAGE_COL below and in ppu.s). Text lives entirely outside
 /// those rows (song.s: song/artist/copyright top-left in rows 1/3/5,
 /// TRACK/TIME bottom-center in rows 26/28, all with a 1-tile screen-edge
 /// margin), so there's no text/image collision risk regardless of NSF header
@@ -42,8 +42,8 @@ public static class ImageIncGenerator
     public const int ImageTilesW = 16;
     public const int ImageTilesH = 16;
 
-    /// <summary>Screen position (in tiles) - must match IMAGE_ROW/IMAGE_COL in core/ppu.s exactly (sprite OAM coordinates are computed here in C#, not derived at assembly time). Both must stay multiples of 4 - see the matching comment on IMAGE_ROW in ppu.s for why.</summary>
-    public const int ImageRow = 8;
+    /// <summary>Screen position (in tiles) - must match IMAGE_ROW/IMAGE_COL in core/ppu.s exactly (sprite OAM coordinates are computed here in C#, not derived at assembly time, and BuildAttributes' per-block palette data assumes upload_image's attribute read-modify-write loop is using the same origin). ImageRow=7 is deliberately odd - see the matching comment on IMAGE_ROW in ppu.s for the resulting top-row palette-sharing artifact this accepts.</summary>
+    public const int ImageRow = 7;
     public const int ImageCol = 8;
 
     /// <summary>
@@ -80,8 +80,9 @@ public static class ImageIncGenerator
     /// The dedicated image bank is a fixed 4096 bytes (IMAGEBANK,
     /// Mapper31CfgGenerator.Generate); with ImageBgTileLimit maxed at 192
     /// tiles (3072 bytes) plus the other fixed-size tables it holds
-    /// (nametable 256B, attributes 16B, bg palette 11B, sprite palette 15B,
-    /// OAM 256B = 554B), there's room for exactly one more 256-byte CHR page
+    /// (nametable 256B, attributes 64B - one raw byte per 2x2-tile block,
+    /// see BuildAttributes - bg palette 11B, sprite palette 15B, OAM 256B =
+    /// 602B), there's room for exactly one more 256-byte CHR page
     /// (16 tiles) before the bank overflows - verified against the worst
     /// case (a maximally noisy source image that defeats nes2bpp's tile
     /// dedup entirely, so both layers hit their limits simultaneously).
@@ -164,33 +165,36 @@ public static class ImageIncGenerator
     }
 
     /// <summary>
-    /// One attribute byte per 32x32px cell (4x4 tiles), packing four 16x16px
-    /// quadrants (2x2 tiles) at 2 bits each - the same convention
-    /// NSF2NES.Nes2Bpp/Writer.cs uses for the full-screen case, restricted
-    /// here to the image's own 4x4 grid of cells (BlockW/BlockH are always 8
-    /// for a 16x16-tile image, i.e. 4x4 attribute cells of 2x2 blocks each)
-    /// and offset by ImagePaletteBase so the image never picks background
-    /// palette 0 (reserved for text). Emitted row-major (cell (0,0), (0,1),
-    /// (0,2), (0,3), (1,0), ...) to match upload_image's attribute loop
-    /// (ppu.s), which walks it 4 bytes at a time per attribute-table row.
+    /// One raw palette value (0-3, not bit-packed) per 16x16px block (2x2
+    /// tiles) - the finest granularity NES attribute hardware supports -
+    /// offset by ImagePaletteBase so the image never picks background
+    /// palette 0 (reserved for text). Emitted row-major (block (0,0), (0,1),
+    /// ..., (0,7), (1,0), ...) across the image's 8x8 grid of blocks
+    /// (BlockW/BlockH, always 8 for a 16x16-tile image).
+    ///
+    /// Unlike the old version of this method, this does NOT pre-pack blocks
+    /// into hardware attribute bytes (4 blocks -> 1 byte, 4x4-tile cells):
+    /// that packing assumed each of the image's cells maps 1:1 onto a real
+    /// attribute-table cell, true only when ImageRow/ImageCol are multiples
+    /// of 4. With ImageRow now 7 (odd - see its own comment), a block's
+    /// hardware attribute byte depends on where it lands on the *screen*,
+    /// not just its position within the image, and different blocks in the
+    /// same packed byte here could need different real bytes - so
+    /// upload_image (ppu.s) works from this raw one-value-per-block form
+    /// instead and does the packing itself, per block, against whatever
+    /// hardware byte that block's screen position actually resolves to
+    /// (read-modify-write, since that byte may be shared with non-image
+    /// content).
     /// </summary>
     private static byte[] BuildAttributes(ConvertResult result)
     {
-        var attr = new byte[16];
-        (int dy, int dx)[] quadrants = [(0, 0), (0, 1), (1, 0), (1, 1)];
-        for (int ay = 0; ay < 4; ay++)
+        var attr = new byte[result.BlockH * result.BlockW];
+        for (int by = 0; by < result.BlockH; by++)
         {
-            for (int ax = 0; ax < 4; ax++)
+            for (int bx = 0; bx < result.BlockW; bx++)
             {
-                int v = 0;
-                for (int q = 0; q < 4; q++)
-                {
-                    int by = ay * 2 + quadrants[q].dy;
-                    int bx = ax * 2 + quadrants[q].dx;
-                    int pal = result.BlkAssign[by * result.BlockW + bx];
-                    v |= (ImagePaletteBase + pal) << (q * 2);
-                }
-                attr[ay * 4 + ax] = (byte)v;
+                int pal = result.BlkAssign[by * result.BlockW + bx];
+                attr[by * result.BlockW + bx] = (byte)(ImagePaletteBase + pal);
             }
         }
         return attr;

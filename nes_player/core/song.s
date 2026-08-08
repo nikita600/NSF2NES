@@ -6,8 +6,8 @@
 ; Layout: 1-tile margin from every screen edge (32x30 tiles). Song/artist/
 ; copyright top-left (rows 1/3/5, TEXT_COL); TRACK/TIME bottom-center (rows
 ; 26/28, their own *_COL below) - see core/ppu.s (IMAGE_ROW/IMAGE_COL, rows
-; 8-23) for the centered --image PNG this leaves the whole vertical middle of
-; the screen free for.
+; 7-22) for the --image PNG this leaves the whole vertical middle of the
+; screen free for.
 TEXT_COL  = 1
 TRACK_ROW = 26
 TIMER_ROW = TRACK_ROW + 2 ; leaves one blank row, same spacing as the
@@ -22,6 +22,17 @@ TIME_TEXT_WIDTH = 10 ; "TIME " + "mm" + ":" + "ss" - always exactly this
                       ; straight
 TIME_COL = SCREEN_CENTER_COL - (TIME_TEXT_WIDTH / 2)
 
+; STATUS row: sits right under the --image PNG (rows 7-22, see IMAGE_ROW in
+; ppu.s) with the same one-blank-row spacing this file already uses above
+; TRACK_ROW/TIMER_ROW. STATUS_TEXT_WIDTH is the fixed width of every status
+; label (see status_*_label below) - padded to that width with trailing
+; spaces so redrawing "STOP " after "PLAY " (or vice versa) fully overwrites
+; it instead of leaving stray tiles, the same fixed-width-overwrite trick
+; TRACK_COL/TIME_COL's callers rely on.
+STATUS_ROW = 24
+STATUS_TEXT_WIDTH = 5
+STATUS_COL = SCREEN_CENTER_COL - (STATUS_TEXT_WIDTH / 2)
+
 .importzp current_song, track_changed
 .importzp str_ptr_lo, str_ptr_hi
 .importzp nsf_init_a, nsf_init_x, nsf_init_y
@@ -29,18 +40,24 @@ TIME_COL = SCREEN_CENTER_COL - (TIME_TEXT_WIDTH / 2)
 .importzp NSF_STARTING_SONG, NSF_TOTAL_SONGS
 .importzp PPUCTRL_NMI_OFF
 .importzp TRACK_COL ; computed in main.s - see its own comment for why
+.importzp player_state, status_changed
+.importzp PLAYER_STOPPED, PLAYER_PLAYING
 .import song_name_str, artist_str, copyright_str
 .import ppu_goto, print_string, ascii_to_tile, enable_rendering, wait_vblank
 .import set_ppu_ctrl
 .import print_decimal
 .import call_nsf_init
+.import apu_unmute
 
 .export print_song_info, start_song, handle_track_switch, draw_timer
+.export draw_status
 
 .segment "CODE"
 
 track_label: .byte "TRACK ", 0
 timer_label: .byte "TIME ", 0
+status_play_label: .byte "PLAY ", 0
+status_stop_label: .byte "STOP ", 0
 
 ; Prints song name/artist/copyright - these never change at runtime, since
 ; the NSF header only has one of each for the whole file (only the track
@@ -75,11 +92,21 @@ timer_label: .byte "TIME ", 0
     rts
 .endproc
 
+; Boot-time display only - deliberately does NOT call NSF_INIT_ADDR (unlike
+; the old version of this proc): nothing should play until the player
+; actually presses Left/Right/Start (see main.s's player_state comment).
+; Called from reset_handler (main.s) before enable_rendering, same as
+; print_song_info/upload_image, so - like those - it can write PPU data
+; directly with no wait_vblank of its own: forced blank is already on and
+; stays on for the rest of reset_handler.
 .proc start_song
     lda #NSF_STARTING_SONG
     sta current_song
-    jsr init_current_song
-    rts
+    lda #PLAYER_STOPPED
+    sta player_state
+    jsr draw_track_number
+    jsr draw_timer
+    jmp draw_status
 .endproc
 
 ; Called from main_loop (main.s) when track_changed is set. NSF_INIT_ADDR
@@ -124,8 +151,20 @@ timer_label: .byte "TIME ", 0
 ; Calls NSF_INIT_ADDR (via the call_nsf_init trampoline, see main.s's
 ; RAMCODE) for current_song (converting it to the zero-based song number the
 ; NSF Init routine expects), resets the elapsed-time counter (timer_frames/
-; seconds/minutes, main.s) for the new track, and redraws both the track
-; number and the timer.
+; seconds/minutes, main.s) for the new track, and redraws the track number,
+; timer, and status.
+;
+; Always leaves player_state at PLAYER_PLAYING (and the APU unmuted) - this
+; is the ONLY place player_state is ever set to PLAYING (see main.s's
+; player_state comment for why input.s's button handlers deliberately don't
+; do it themselves): reached from Left/Right/Start, which per this player's
+; design always (re)start playback from the beginning, whether that means
+; switching tracks or restarting a stopped one - there's no "resume from
+; where it stopped" (see check_start_button, input.s). Also clears
+; status_changed: a stop (check_start_button) that raced in right before
+; this ran would otherwise cause a redundant second status redraw next
+; main_loop pass, since the draw_status call below already picks up the
+; latest player_state.
 ;
 ; Waits for a real vblank edge (wait_vblank, ppu.s) before drawing, rather
 ; than drawing immediately: draw_track_number's own set_vram_addr calls
@@ -158,8 +197,15 @@ timer_label: .byte "TIME ", 0
     sta timer_seconds
     sta timer_minutes
 
+    lda #PLAYER_PLAYING
+    sta player_state
+    jsr apu_unmute
+    lda #$00
+    sta status_changed
+
     jsr draw_track_number
-    jmp draw_timer
+    jsr draw_timer
+    jmp draw_status
 .endproc
 
 .proc draw_track_number
@@ -213,4 +259,34 @@ timer_label: .byte "TIME ", 0
     jsr print_decimal
 
     rts
+.endproc
+
+; Draws the STOP/PLAY status label (STATUS_ROW above) for the current
+; player_state. Called both from init_current_song above (already past its
+; own wait_vblank) and from main_loop's check_status branch (main.s) when
+; Start stops a playing track - callers are responsible for their own
+; vblank sync, same convention as draw_track_number/draw_timer.
+; status_*_label (top of file) are both STATUS_TEXT_WIDTH bytes wide
+; precisely so switching between them here fully overwrites the previous
+; label with no leftover tiles.
+.proc draw_status
+    lda #STATUS_ROW
+    ldx #STATUS_COL
+    jsr ppu_goto
+
+    lda player_state
+    cmp #PLAYER_PLAYING
+    bne stopped
+    lda #<status_play_label
+    sta str_ptr_lo
+    lda #>status_play_label
+    sta str_ptr_hi
+    jmp draw
+stopped:
+    lda #<status_stop_label
+    sta str_ptr_lo
+    lda #>status_stop_label
+    sta str_ptr_hi
+draw:
+    jmp print_string
 .endproc

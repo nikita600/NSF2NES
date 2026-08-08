@@ -7,6 +7,8 @@
 .include "ppu_regs.inc"
 
 .importzp str_ptr_lo, str_ptr_hi, nt_lo, nt_hi, image_row
+.importzp attr_block_row, attr_block_col, attr_screen_row, attr_screen_col
+.importzp attr_lo, attr_quadrant, attr_byte
 .importzp NSF_IMAGE_BANK
 .import nsf_bankswitch_init
 
@@ -17,35 +19,48 @@
 .exportzp PPUCTRL_NMI_OFF
 
 ; Screen position (in tiles) of the optional --image PNG (see
-; NSF2NES.Core/ImageIncGenerator.cs) - 16x16 tiles (128x128px), centered on
-; the 32x30 screen. Exact math center is (32-16)/2=8 columns, (30-16)/2=7
-; rows; row is nudged to 8 (multiple of 4, see below) since 7 isn't reachable
-; - 8 rows above the image, 6 below, close enough to centered that the
-; 1-tile difference isn't visually meaningful.
+; NSF2NES.Core/ImageIncGenerator.cs) - 16x16 tiles (128x128px), nudged 1 row
+; above dead-center (exact math center is (32-16)/2=8 columns, (30-16)/2=7
+; rows) so there's 7 rows above the image and 7 below instead of 8/6.
 ;
-; Both must stay multiples of 4: the attribute-table writes in upload_image
-; below walk a 4x4 grid of attribute cells starting at IMAGE_ATTR_BASE, and
-; that math (see IMAGE_ATTR_BASE) assumes the image's own 4x4-tile attribute
-; cells never straddle a boundary shared with anything outside the image -
-; true only when both IMAGE_ROW and IMAGE_COL are multiples of 4. IMAGE_COL
-; must independently match ImageIncGenerator.cs's ImageCol (sprite OAM
-; coordinates are computed there in C#, not derived at assembly time) - the
-; two drifting apart shifts the sprite layer sideways relative to the
-; background tiles it's meant to sit on top of.
+; IMAGE_ROW=7 is deliberately ODD. NES background palette selection
+; ("attribute") only has 2x2-tile granularity, on a grid rooted at the
+; nametable origin (tile rows 0-1, 2-3, 4-5, 6-7, ...), not at the image's
+; own top edge - upload_image's attribute writes below (the per-block
+; read-modify-write loop) handle that correctly for any row/col by only ever
+; touching the one 2-bit field each of the image's own 2x2-tile blocks
+; actually owns, leaving whatever's in the rest of that hardware attribute
+; byte alone. But the image's own top row (tile row 7) shares its 2-tile
+; vertical band (rows 6-7) with tile row 6, which belongs to whatever's
+; above the image (background, not the image's own content) - one hardware
+; 2-bit field can only select ONE palette for both, so row 6 and row 7 are
+; forced to render with the same palette. This is a real 2C02 hardware
+; limit, not a bug in the write loop: an odd IMAGE_ROW always costs a
+; palette conflict on its boundary row, however the attribute data gets
+; written. Accepted here as a minor edge artifact in exchange for the
+; tighter vertical centering - see git history if this needs revisiting.
 ;
-; song.s's song/artist/copyright text now lives in rows 1/3/5 (top-left) and
+; IMAGE_COL must independently match ImageIncGenerator.cs's ImageCol (sprite
+; OAM coordinates are computed there in C#, not derived at assembly time) -
+; the two drifting apart shifts the sprite layer sideways relative to the
+; background tiles it's meant to sit on top of. IMAGE_ROW has the same
+; C#/asm-must-match requirement, for the same reason (BuildOam's screenY).
+;
+; song.s's song/artist/copyright text lives in rows 1/3/5 (top-left) and
 ; TRACK/TIME in rows 26/28 (bottom-center) - both comfortably outside this
-; image's rows 8-23, so there's no text/image collision risk at all anymore
+; image's rows 7-22, so there's no text/image collision risk at all
 ; (unlike the old right-center placement, which shared rows with the text
 ; block and depended on header fields staying short).
-IMAGE_ROW = 8
+IMAGE_ROW = 7
 IMAGE_COL = 8
 
-; Base VRAM address of the image's top-left attribute cell: attribute table
-; starts at $23C0, 8 cells per row, cell (ay,ax) = row/4, col/4 - see
-; upload_image's attribute loop below, which walks a 4x4 block of cells
-; starting here.
-IMAGE_ATTR_BASE = $23C0 + (IMAGE_ROW / 4) * 8 + (IMAGE_COL / 4)
+; Mask table for upload_image's attribute read-modify-write loop below,
+; indexed by quadrant (0=top-left, 1=top-right, 2=bottom-left, 3=bottom-right
+; of a hardware attribute byte's 4 2x2-tile blocks) - clears just that
+; block's 2-bit palette field (bits 0-1/2-3/4-5/6-7 respectively) so the
+; other 3 blocks' fields, which may belong to unrelated on-screen content,
+; survive the write untouched.
+attr_mask_table: .byte %11111100, %11110011, %11001111, %00111111
 
 ; The non-NMI bits of PPUCTRL, used whenever a caller needs NMI off but must
 ; preserve bit 3 (sprite pattern table select, $1000 when the --image PNG has
@@ -92,6 +107,24 @@ PPUCTRL_NMI_OFF = $08
 ; budget. init_current_song (song.s) calls this before its own PPU writes
 ; for exactly that reason - the two-phase wait (clear, then set) guarantees
 ; a freshly-started vblank instead of a possibly-already-half-spent one.
+;
+; This costs up to a full frame of NMI-off stall in the worst case (bit 7
+; already set means waiting out the rest of THIS vblank, all of active
+; rendering, and into the NEXT one) - main_loop's check_status/check_timer
+; branches (main.s) pay it once a second for the elapsed-time redraw alone,
+; audible as a brief stutter (NMI off, so call_nsf_play doesn't run for
+; however long the wait lasts). A "if bit 7's already set, skip the wait"
+; shortcut was tried there and reverted: it assumed being reached right
+; after the NMI that set the redraw flag meant bit 7 being set implied
+; *enough* vblank was still left, but call_nsf_play's own cost (nmi_handler,
+; main.s) is unbounded - on a frame where it ate most of the budget before
+; nmi_handler got around to setting the flag, only a handful of cycles
+; could be left by the time this runs, nowhere near enough to draw into,
+; and the shortcut had no way to tell the difference. That showed up as an
+; intermittent scroll tear with no fixed pattern. There is no cheap way to
+; know how much of the current vblank is actually left short of a real
+; cycle count, which the 6502 can't do either - the two-phase wait below is
+; the only version of this that's actually safe.
 .proc wait_vblank
 :   bit PPUSTATUS
     bmi :-
@@ -400,39 +433,142 @@ nt_col_loop:
     cmp #16
     bne nt_row_loop
 
-    ; Attribute table: 4x4 cells starting at IMAGE_ATTR_BASE (above), one
-    ; cell-row (4 bytes) per PPUADDR reset since cell rows aren't contiguous
-    ; VRAM (each jumps 8 addresses, the attribute table's row stride, while
-    ; only 4 of those 8 belong to this image).
+    ; Attribute table: NES background palette selection has 2x2-tile
+    ; granularity on a grid rooted at the nametable origin, not at the
+    ; image's own top-left corner (see IMAGE_ROW above for why that matters
+    ; now that IMAGE_ROW is odd) - so unlike the old whole-byte-per-cell
+    ; version of this loop, each of the image's 8x8 2x2-tile blocks
+    ; (image_attr, one raw palette value 0-3 per block, row-major - see
+    ; ImageIncGenerator.cs BuildAttributes) can land in a DIFFERENT hardware
+    ; attribute byte than its neighbors, and that byte may be shared with
+    ; content outside the image. Each block is therefore written with a
+    ; read-modify-write: read the byte currently in VRAM, replace only the
+    ; 2-bit field this block owns (attr_mask_table, above), and write the
+    ; byte back - the other fields, wherever they belong to something other
+    ; than this block, survive untouched.
     lda #$00
-    sta image_row              ; reused as the attribute-row counter (0-3)
-attr_row_loop:
-    lda image_row
+    sta attr_block_row
+attr_block_row_loop:
+    lda #$00
+    sta attr_block_col
+attr_block_col_loop:
+    ; screen_row/col: this block's top-left tile position on the real
+    ; screen - blocks are 2 tiles wide/tall, so block index * 2.
+    lda attr_block_row
     asl a
-    asl a
-    asl a                      ; row * 8 = attribute table row stride
     clc
-    adc #<IMAGE_ATTR_BASE      ; no hi-byte carry handling: verified for
-    tax                        ; IMAGE_ROW/IMAGE_COL above that <IMAGE_ATTR_BASE
-    lda #>IMAGE_ATTR_BASE      ; + (3*8) never crosses a page boundary
-    jsr set_vram_addr
+    adc #IMAGE_ROW
+    sta attr_screen_row
 
-    lda image_row
+    lda attr_block_col
     asl a
-    asl a                      ; row * 4 = offset into image_attr
-    tay
-    ldx #4
-attr_col_loop:
-    lda image_attr,y
-    sta PPUDATA
-    iny
-    dex
-    bne attr_col_loop
+    clc
+    adc #IMAGE_COL
+    sta attr_screen_col
 
-    inc image_row
-    lda image_row
-    cmp #4
-    bne attr_row_loop
+    ; attr_lo: VRAM low byte of the hardware attribute byte this block falls
+    ; in - attribute table is $23C0 + cell_row*8 + cell_col, cell_row/col =
+    ; screen_row/col div 4 (never carries into the high byte: the highest
+    ; cell_row/col this image can reach is 5, so $C0 + 5*8 + 5 = $ED).
+    lda attr_screen_row
+    lsr a
+    lsr a                      ; cell_row = screen_row / 4
+    asl a
+    asl a
+    asl a                      ; cell_row * 8
+    clc
+    adc #$C0
+    sta attr_lo
+    lda attr_screen_col
+    lsr a
+    lsr a                      ; cell_col = screen_col / 4
+    clc
+    adc attr_lo
+    sta attr_lo
+
+    ; attr_quadrant: which of the attribute byte's 4 2x2-tile blocks (0=TL,
+    ; 1=TR, 2=BL, 3=BR - same order as attr_mask_table and
+    ; ImageIncGenerator.cs's BuildAttributes) this block owns. Bit 1 of
+    ; screen_row/col selects bottom/right; isolating it with AND #$02
+    ; already yields 0 or 2 for the row (exactly row_bit*2, the weight this
+    ; needs), so only the column half needs the extra LSR down to 0 or 1.
+    lda attr_screen_row
+    and #$02
+    sta attr_quadrant
+    lda attr_screen_col
+    and #$02
+    lsr a
+    clc
+    adc attr_quadrant
+    sta attr_quadrant
+
+    ; Read the current byte back from VRAM. PPUDATA reads (outside palette
+    ; RAM) are buffered one behind - the first read after (re)pointing
+    ; PPUADDR returns stale data left over from some earlier read, while
+    ; priming the buffer with THIS address's byte for the read right after
+    ; (see nesdev.org/wiki/PPU_registers, "The PPUDATA read buffer"). Both
+    ; reads also auto-increment PPUADDR, so it has to be re-pointed below
+    ; before the write.
+    lda #$23
+    ldx attr_lo
+    jsr set_vram_addr
+    lda PPUDATA                ; dummy read - primes the buffer
+    lda PPUDATA                ; the real byte already in VRAM at attr_lo
+    sta attr_byte
+
+    ; Clear this block's 2-bit field in the byte just read.
+    ldy attr_quadrant
+    lda attr_mask_table,y
+    and attr_byte
+    sta attr_byte
+
+    ; Y = index into image_attr (block_row*8 + block_col, image_attr is
+    ; 8-wide) - computed before the palette value is loaded into A below, so
+    ; it isn't disturbed by that.
+    lda attr_block_row
+    asl a
+    asl a
+    asl a
+    clc
+    adc attr_block_col
+    tay
+
+    ; X = shift_count = quadrant*2 (0/2/4/6 bits) - computed into X, not A,
+    ; before loading the palette value: the asl/tax here would otherwise
+    ; clobber A right after loading it.
+    lda attr_quadrant
+    asl a
+    tax
+
+    lda image_attr,y
+    and #$03
+    cpx #$00
+    beq attr_shift_done
+attr_shift_loop:
+    asl a
+    dex
+    bne attr_shift_loop
+attr_shift_done:
+    ora attr_byte
+    sta attr_byte
+
+    lda #$23
+    ldx attr_lo
+    jsr set_vram_addr
+    lda attr_byte
+    sta PPUDATA
+
+    inc attr_block_col
+    lda attr_block_col
+    cmp #8
+    bne attr_block_col_loop
+
+    inc attr_block_row
+    lda attr_block_row
+    cmp #8                     ; bne's +/-128 range can't reach all the way
+    beq attr_block_row_done    ; back to attr_block_row_loop from here - jmp
+    jmp attr_block_row_loop    ; instead, gated by this inverted branch
+attr_block_row_done:
 
     ; Sprite layer: nes2bpp's second pass, painted on top wherever the
     ; background alone couldn't hit the target color (up to 3 more colors
