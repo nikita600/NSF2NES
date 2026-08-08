@@ -83,8 +83,7 @@
 
 .import __RAMCODE_LOAD__, __RAMCODE_RUN__, __RAMCODE_SIZE__
 
-.import disable_rendering, wait_vblank, enable_rendering, set_ppu_ctrl
-.importzp PPUCTRL_NMI_OFF
+.import disable_rendering, wait_vblank, enable_rendering
 .import upload_font, setup_palette, clear_nametable, upload_image
 .import init_apu
 .import print_song_info, start_song, handle_track_switch, draw_timer, draw_status
@@ -298,89 +297,21 @@ clear_ram:
     jmp main_loop
 .endproc
 
-; Reacts to three flags nmi_handler (below) sets: track_changed (set by
-; next_track/prev_track/check_start_button in input.s - see there for why
-; controller reading and edge-detection moved back into NMI), status_changed
-; (set by check_start_button when it stops an already-playing track), and
-; timer_changed (set once a real second has elapsed). All three need PPU
-; writes gated on a fresh vblank edge - see set_vram_addr (ppu.s) and
-; handle_track_switch for why that can't happen from inside nmi_handler
-; itself. track_changed takes priority over the other two when more than one
-; is pending in the same pass, but that's incidental (handle_track_switch's
-; own wait_vblank + call_nsf_init already takes long enough that the
-; others' at-most-one-pass slack is never actually visible).
+; Reacts to track_changed (set by next_track/prev_track/check_start_button
+; in input.s - see there for why controller reading and edge-detection moved
+; back into NMI). That's the only flag left for main_loop to react to -
+; status_changed/timer_changed are now set AND consumed entirely within
+; nmi_handler itself (see the redraw block near its top, main.s) - since
+; handle_track_switch's call_nsf_init has genuinely unbounded running time
+; (arbitrary ripped audio-driver Init code), it can't move into nmi_handler's
+; shared vblank budget the way the small status/timer redraws could; this is
+; still where that particular redraw is gated on a fresh vblank edge (see
+; set_vram_addr, ppu.s).
 .proc main_loop
 loop:
     lda track_changed
-    beq check_status
-    jsr handle_track_switch
-    jmp loop
-check_status:
-    ; Stopping a playing track via Start (input.s's check_start_button) - the
-    ; only player_state transition that doesn't already go through
-    ; handle_track_switch's own vblank-synced redraw, so it needs this
-    ; separate deferred-redraw branch, same shape as check_timer below. Also
-    ; redraws the timer: check_start_button already zeroed timer_frames/
-    ; seconds/minutes, so this is what actually shows 0:00 on screen instead
-    ; of leaving the last-played elapsed time displayed.
-    ;
-    ; wait_vblank, not the cheaper sync_vblank this briefly used: sync_vblank
-    ; assumed PPUSTATUS already showing vblank meant enough of it was still
-    ; left to draw into, but call_nsf_play's cost (above) is unbounded - on a
-    ; frame where it ate most of the ~2273-cycle budget, only a handful of
-    ; cycles could be left by the time nmi_handler returns here, nowhere
-    ; near enough for draw_status+draw_timer, and sync_vblank would still say
-    ; go. That showed up as an intermittent scroll tear with no fixed
-    ; pattern - exactly the class of bug wait_vblank's guaranteed-fresh-edge
-    ; wait exists to prevent (see wait_vblank, ppu.s). The up-to-a-frame
-    ; stall this costs is the real price of that guarantee, not a bug.
-    lda status_changed
-    beq check_timer
-    lda #$00
-    sta status_changed
-
-    lda #PPUCTRL_NMI_OFF
-    jsr set_ppu_ctrl
-    jsr wait_vblank
-    jsr draw_status
-    jsr draw_timer
-    jsr enable_rendering
-    jmp loop
-check_timer:
-    lda timer_changed
     beq loop
-    lda #$00
-    sta timer_changed
-
-    lda #PPUCTRL_NMI_OFF       ; NMI off, sprite pattern table bit preserved
-                                ; (see PPUCTRL_NMI_OFF, ppu.s - a bare #$00
-                                ; here flipped sprites to the wrong pattern
-                                ; table for however long NMI stayed off,
-                                ; corrupting them for the rest of that frame
-                                ; if this window landed mid-render). Also the
-                                ; same call_nsf_play-vs-vblank-budget hazard
-                                ; as handle_track_switch below: without NMI
-                                ; off, nmi_handler could fire mid-write and
-                                ; eat enough of the vblank window that
-                                ; draw_timer's PPUDATA writes spill into
-                                ; active rendering, tearing that frame.
-                                ; wait_vblank, not sync_vblank - see the
-                                ; comment on check_status above for why that
-                                ; was reverted (call_nsf_play's unbounded
-                                ; cost makes "already in vblank" alone an
-                                ; unsafe signal that enough of it is left).
-    jsr set_ppu_ctrl
-    jsr wait_vblank
-    jsr draw_timer
-    jsr enable_rendering       ; NMI back on - PPUSTATUS's vblank flag is
-                                ; still set at this point (draw_timer's
-                                ; writes are quick, well inside the same
-                                ; vblank period wait_vblank just caught), so
-                                ; turning NMI back on here fires an immediate
-                                ; NMI per the 2C02's documented "late enable"
-                                ; behavior - call_nsf_play still runs this
-                                ; frame, just after our writes instead of
-                                ; competing with them, not skipped.
+    jsr handle_track_switch
     jmp loop
 .endproc
 
@@ -397,17 +328,20 @@ check_timer:
 ; would restart repeatedly while the button was held). Moving this back
 ; into NMI matches how the ripped game's own engine expected to be driven
 ; (once per vblank) and removes the free-running loop entirely - main_loop
-; now only reacts to the track_changed/status_changed flags set here.
+; now only reacts to the track_changed flag set here; status_changed/
+; timer_changed are set AND consumed entirely within this handler (see the
+; redraw block right after the OAMADDR reset below).
 ;
-; Deliberately does no VRAM/PPUDATA work of any kind (beyond what
-; call_nsf_play's ripped audio code might do on its own): nmi_handler's real
-; time budget is the ~2273-cycle vblank window *shared* with call_nsf_play,
-; whose own cost is unknown/uncontrolled (arbitrary ripped code) - see
-; set_vram_addr (ppu.s) and handle_track_switch (song.s) for why the
-; track-number redraw runs from main_loop instead, not here. The OAMADDR
-; reset below is the one exception, and deliberately not skipped: it's not a
-; VRAM write and costs a handful of cycles, negligible against the
-; ~2273-cycle budget.
+; Does do PPUDATA work now, unlike an earlier version of this file (its own
+; header comment still describes why that was unsafe when tried after
+; call_nsf_play) - the redraw block below runs FIRST, before call_nsf_play,
+; specifically to stay safe despite that history: see its own comment for
+; why that ordering is what makes it safe. Init-driven redraws
+; (draw_track_number, on a track switch) still don't happen here - see
+; handle_track_switch (song.s) for why call_nsf_init's unbounded cost means
+; that one genuinely can't move into this shared budget. The OAMADDR reset
+; below costs a handful of cycles, negligible against the ~2273-cycle
+; budget either way.
 .proc nmi_handler
     pha
     txa
@@ -431,6 +365,40 @@ check_timer:
     ; without any of our own code ever touching OAM after boot.
     lda #$00
     sta OAMADDR
+
+    ; Redraw a pending status/timer change (set by check_start_button's stop
+    ; branch, or the timer tick further below, on the PREVIOUS pass through
+    ; this handler) FIRST, before call_nsf_play - this is what makes it safe
+    ; to do PPUDATA work from inside nmi_handler at all, unlike the redraw
+    ; this file's own history already tried doing here once (see the file
+    ; header comment) and reverted twice: nmi_handler running AT ALL is
+    ; itself proof a fresh vblank just started (that's what triggers NMI),
+    ; so nothing has touched the ~2273-cycle budget yet at this exact point
+    ; - draw_status/draw_timer's few hundred cycles are guaranteed to fit.
+    ; Doing this same work AFTER call_nsf_play, like the reverted attempts
+    ; did, loses that guarantee: call_nsf_play's own cost is unknown and
+    ; uncontrolled (arbitrary ripped audio-driver code), so by the time
+    ; control returned here the budget could already be mostly or entirely
+    ; spent, and PPUDATA writes past that point corrupt the picture instead
+    ; of just tearing. draw_status/draw_timer each force PPUMASK off via
+    ; set_vram_addr (ppu.s, through ppu_goto) to make their own writes safe,
+    ; so enable_rendering has to run right after each to restore it -
+    ; nmi_handler doesn't touch PPUMASK anywhere else, so leaving it off
+    ; would blank the screen for good.
+    lda status_changed
+    beq check_timer_redraw
+    lda #$00
+    sta status_changed
+    jsr draw_status
+    jsr enable_rendering
+check_timer_redraw:
+    lda timer_changed
+    beq redraw_done
+    lda #$00
+    sta timer_changed
+    jsr draw_timer
+    jsr enable_rendering
+redraw_done:
 
     ; Only run the song's own Play routine while actually playing - at boot
     ; (PLAYER_STOPPED) NSF_INIT_ADDR has never been called for any song yet,
@@ -456,11 +424,12 @@ skip_play:
     ; Timer tick: counts real vblanks, not any hardware clock - NTSC runs
     ; ~60.0988 Hz, not exactly 60, so this drifts a few seconds an hour, which
     ; is fine for an on-screen "time played" display and matches how this
-    ; kind of counter is conventionally done on NES. Only touches PPU-facing
-    ; state indirectly (timer_changed, consumed by main_loop) - never writes
-    ; PPU registers itself, so it's safe here despite nmi_handler's own
-    ; "no PPU work" rule above (that rule is about the shared vblank-cycle
-    ; budget with call_nsf_play and about VRAM writes specifically).
+    ; kind of counter is conventionally done on NES. Only sets a flag here
+    ; (timer_changed) - the actual redraw happens at the top of THIS SAME
+    ; handler, but only on the NEXT pass (see the redraw block above), never
+    ; from later in this same pass: call_nsf_play/read_controller/the button
+    ; checks above have already run by this point, so the budget guarantee
+    ; the redraw block's own comment describes no longer holds here.
     ;
     ; Only ticks while actually playing - otherwise a stopped track's
     ; displayed time kept climbing even though nothing was playing.

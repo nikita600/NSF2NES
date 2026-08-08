@@ -187,11 +187,22 @@ enable_rendering:
 ; draw_track_number) from inside nmi_handler, and unconditionally writing
 ; PPUCTRL=$00 there cleared bit 7 (NMI enable) mid-NMI - after that rti, NMI
 ; never fired again, freezing the whole player on the first track switch.
-; That's also why this proc must NEVER be called from inside nmi_handler at
-; all (see set_ppu_ctrl above and README.md): draw_track_number runs from
-; main_loop instead specifically because its running time isn't bounded by
-; NMI's ~2273-cycle vblank budget, which call_nsf_play (also unbounded -
-; it's arbitrary ripped audio code) may already be spending most of.
+;
+; Calling this from inside nmi_handler is safe now that it doesn't touch
+; PPUCTRL at all - draw_status/draw_timer (song.s) do it, via ppu_goto, from
+; the very top of nmi_handler (main.s), before call_nsf_play - but ONLY from
+; there. Anywhere later in nmi_handler, or from draw_track_number (still
+; run from main_loop, song.s's handle_track_switch), calling this is exactly
+; as dangerous as ever: nmi_handler's ~2273-cycle vblank budget is shared
+; with call_nsf_play, whose own cost is unbounded (arbitrary ripped audio
+; code) - a call reached AFTER call_nsf_play has no guarantee any of that
+; budget is still left, and this proc's PPUDATA writes corrupt the picture
+; if they land mid-scanline while actively rendering. The guarantee
+; nmi_handler's redraw block relies on - being reached BEFORE call_nsf_play,
+; so nothing has touched the budget yet - is exactly what draw_track_number
+; can't get: it's reached after call_nsf_init, whose own cost is just as
+; unbounded, so main.s's nmi_handler comment and handle_track_switch
+; (song.s) still apply to it unchanged.
 ;
 ; (0,0) is hardcoded, deliberately not read back from a cached "last
 ; requested" value in zero page: a cache living in zero page across a

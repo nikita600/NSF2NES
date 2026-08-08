@@ -172,9 +172,20 @@ which occasionally fired `next_track`/`prev_track` more than once for a
 single physical button press (a track restarting repeatedly while held).
 Doing it once per vblank, atomically, inside NMI - which is how the main
 loop worked before Play moved there - avoids both problems. The main loop
-now only reacts to the `track_changed` flag Left/Right/Start set and the
-`status_changed` flag Start sets when it stops a playing track (see
-`core/input.s`).
+now only reacts to the `track_changed` flag Left/Right/Start set (see
+`core/input.s`) - the status line and elapsed-time counter are redrawn
+entirely from inside `nmi_handler` itself instead, right at its top,
+*before* `call_nsf_play` runs. That ordering is what makes it safe: reaching
+that point at all is itself proof a fresh vblank just started, so nothing
+has touched the ~2273-cycle budget yet and the redraw's few hundred cycles
+are guaranteed to fit - reached any later (e.g. after `call_nsf_play`, whose
+own cost is unbounded), that guarantee is gone, and PPUDATA writes risk
+landing mid-scanline during active rendering instead. Track switches can't
+use this same trick despite being small on-screen (`draw_track_number`)
+because they're paired with `NSF_INIT_ADDR`, whose running time is *also*
+unbounded - that pairing is why track switches still go through the main
+loop, gated on a real fresh-vblank wait (see `set_vram_addr`, `core/ppu.s`,
+and `handle_track_switch`, `core/song.s`) rather than running from NMI.
 
 `call_nsf_play` only does the same pre-swap when `NSF_PLAY_ADDR` *itself*
 needs it (`NSF_PLAY_NEEDS_REG7_SWAP`, computed in `SongIncGenerator.cs` from
