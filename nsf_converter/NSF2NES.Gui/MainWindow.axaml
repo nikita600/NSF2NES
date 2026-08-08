@@ -1,0 +1,46 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="NSF2NES.Gui.MainWindow"
+        Title="NSF2NES"
+        Width="720" Height="560"
+        MinWidth="560" MinHeight="420"
+        DragDrop.AllowDrop="True">
+
+    <Grid Margin="12" RowDefinitions="Auto,Auto,Auto,Auto,*" ColumnDefinitions="*">
+
+        <TextBlock Grid.Row="0" Margin="0,0,0,8" TextWrapping="Wrap"
+                   Text="Drop .nsf files here, or use &quot;Add files…&quot;. Each one becomes a .nes next to itself, unless you pick an output folder below." />
+
+        <Grid Grid.Row="1" Margin="0,0,0,8" ColumnDefinitions="*,Auto,Auto,Auto">
+            <ListBox x:Name="FilesList" Grid.Column="0" Height="120" SelectionMode="Multiple" />
+            <StackPanel Grid.Column="1" Margin="8,0,0,0" Spacing="4">
+                <Button x:Name="AddFilesButton" Content="Add files…" HorizontalAlignment="Stretch" />
+                <Button x:Name="RemoveFilesButton" Content="Remove" HorizontalAlignment="Stretch" />
+                <Button x:Name="ClearFilesButton" Content="Clear" HorizontalAlignment="Stretch" />
+            </StackPanel>
+        </Grid>
+
+        <Grid Grid.Row="2" Margin="0,0,0,4" ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto">
+            <TextBlock Grid.Row="0" Grid.Column="0" Text="Output folder (optional):" VerticalAlignment="Center" Margin="0,0,8,4" />
+            <TextBox Grid.Row="0" Grid.Column="1" x:Name="OutputFolderBox" Margin="0,0,8,4" />
+            <Button Grid.Row="0" Grid.Column="2" x:Name="BrowseOutputButton" Content="Browse…" Margin="0,0,0,4" />
+
+            <TextBlock Grid.Row="1" Grid.Column="0" Text="Image (optional):" VerticalAlignment="Center" Margin="0,0,8,0" />
+            <TextBox Grid.Row="1" Grid.Column="1" x:Name="ImagePathBox" Margin="0,0,8,0" />
+            <Button Grid.Row="1" Grid.Column="2" x:Name="BrowseImageButton" Content="Browse…" />
+        </Grid>
+
+        <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,8,0,8" Spacing="8">
+            <Button x:Name="ConvertButton" Content="Convert" FontWeight="Bold" Padding="16,6" />
+            <TextBlock x:Name="StatusText" VerticalAlignment="Center" Opacity="0.7" />
+        </StackPanel>
+
+        <TextBox Grid.Row="4" x:Name="LogBox"
+                  IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
+                  FontFamily="Consolas,Menlo,monospace"
+                  VerticalContentAlignment="Top"
+                  ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Auto" />
+
+    </Grid>
+
+</Window>

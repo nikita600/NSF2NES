@@ -2,5 +2,6 @@
   <Project Path="NSF2NES.Cli/NSF2NES.Cli.csproj" />
   <Project Path="NSF2NES.Core.Tests/NSF2NES.Core.Tests.csproj" />
   <Project Path="NSF2NES.Core/NSF2NES.Core.csproj" />
+  <Project Path="NSF2NES.Gui/NSF2NES.Gui.csproj" />
   <Project Path="NSF2NES.Nes2Bpp/NSF2NES.Nes2Bpp.csproj" />
 </Solution>
