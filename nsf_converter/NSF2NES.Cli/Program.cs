@@ -175,15 +175,26 @@ static bool ConvertOne(string inputPath, string outputPath, string repoRoot, str
     Console.WriteLine($"Chips:     {header.ExpansionChips}");
     Console.WriteLine($"Mapper:    {(int)mapper} ({mapper})");
 
-    if (mapper != TargetMapper.Mapper31Nsf)
-    {
-        Console.Error.WriteLine($"ROM generation for mapper {(int)mapper} ({mapper}) is not implemented yet.");
-        return false;
-    }
-
     try
     {
-        Mapper31RomBuilder.Build(repoRoot, header, Path.GetFullPath(inputPath), outputPath, imagePath);
+        switch (mapper)
+        {
+            case TargetMapper.Mapper31Nsf:
+                Mapper31RomBuilder.Build(repoRoot, header, Path.GetFullPath(inputPath), outputPath, imagePath);
+                break;
+            case TargetMapper.Mapper69Sunsoft5B:
+                if (imagePath is not null)
+                {
+                    Console.Error.WriteLine(
+                        "--image is not supported on the Mapper 69 (Sunsoft 5B) target yet; ignoring.");
+                }
+                Mapper69RomBuilder.Build(repoRoot, header, Path.GetFullPath(inputPath), outputPath);
+                break;
+            default:
+                Console.Error.WriteLine(
+                    $"ROM generation for mapper {(int)mapper} ({mapper}) is not implemented yet.");
+                return false;
+        }
     }
     catch (Exception ex) when (ex is NotSupportedException or InvalidOperationException)
     {

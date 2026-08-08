@@ -211,15 +211,24 @@ public partial class MainWindow : Window
         Log($"Chips:     {header.ExpansionChips}");
         Log($"Mapper:    {(int)mapper} ({mapper})");
 
-        if (mapper != TargetMapper.Mapper31Nsf)
-        {
-            Log($"ROM generation for mapper {(int)mapper} ({mapper}) is not implemented yet.");
-            return false;
-        }
-
         try
         {
-            Mapper31RomBuilder.Build(repoRoot, header, Path.GetFullPath(inputPath), outputPath, imagePath);
+            switch (mapper)
+            {
+                case TargetMapper.Mapper31Nsf:
+                    Mapper31RomBuilder.Build(repoRoot, header, Path.GetFullPath(inputPath), outputPath, imagePath);
+                    break;
+                case TargetMapper.Mapper69Sunsoft5B:
+                    if (imagePath is not null)
+                    {
+                        Log("--image is not supported on the Mapper 69 (Sunsoft 5B) target yet; ignoring.");
+                    }
+                    Mapper69RomBuilder.Build(repoRoot, header, Path.GetFullPath(inputPath), outputPath);
+                    break;
+                default:
+                    Log($"ROM generation for mapper {(int)mapper} ({mapper}) is not implemented yet.");
+                    return false;
+            }
         }
         catch (Exception ex) when (ex is NotSupportedException or InvalidOperationException)
         {

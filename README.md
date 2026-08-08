@@ -234,6 +234,59 @@ spec, so bank boundaries land where the header's table expects them to. This
 matters even when there's no bankswitching, since it's what makes an
 arbitrary (non-$8000) `LoadAddress` work at all.
 
+### Mapper 69: a fixed 32KB static layout
+
+Real Sunsoft 5B / FME-7 hardware exposes four 8KB PRG windows via a
+command/parameter port pair (`$8000-$9FFF` selects a command, `$A000-$BFFF`
+writes its parameter — see `mappers/mapper69_s5b.s`): three switchable
+(`$6000-$7FFF`, `$8000-$9FFF`, `$A000-$BFFF`, `$C000-$DFFF` — commands
+8/9/A/B), and one, `$E000-$FFFF`, that isn't switchable *at all* — real
+hardware hardwires it, unconditionally, to the physically last bank of
+PRG-ROM. There's no register that can ever point it anywhere else, unlike
+Mapper 31's register 7.
+
+This driver reproduces only the NSF header's Init-time bank layout (the
+"Static" row in the table above), which needs exactly three of those four
+windows (commands 9/A/B, mapped from six of the header's eight bankswitch
+bytes — `Mapper69SongIncGenerator.cs`), so `mappers/mapper69.cfg` is
+hand-written and fixed at exactly 32KB (24KB of NSF data in three 8KB
+windows, plus this driver's own fixed 8KB bank) — unlike `mapper31.cfg`,
+there's no per-NSF `BankLayout` to compute. The two header bytes destined for
+`$E000`/`$F000` are never reproduced: that slot is always this driver's own
+`CODE`/`VECTORS`. Because there's no register to swap it away for a call the
+way Mapper 31's RAM trampoline swaps register 7, `Mapper69SongIncGenerator.cs`
+instead refuses to convert (throws `NotSupportedException`) any NSF whose
+`NSF_INIT_ADDR`/`NSF_PLAY_ADDR` itself resolves inside `$E000-$FFFF` — that
+case genuinely cannot be reproduced on this target, not just left
+imprecise. `call_nsf_init`/`call_nsf_play` (`mappers/mapper69_main.s`) are
+consequently plain `JSR`s running from ROM, with no RAM trampoline needed at
+all: nothing on this target ever bankswitches the driver's own bank away.
+
+The Sunsoft 5B's own YM2149-compatible sound chip is addressed separately
+from PRG banking, at `$C000` (register select) and `$E000` (register data) —
+both write-only, intercepted by the mapper ASIC ahead of the PRG-ROM read
+path at those same addresses, so the ripped NSF driver code can write there
+directly with no translation needed, the same way Mapper 31 natively passes
+through `$5FF8-$5FFF`. `core/{apu,ppu,decimal,input,song}.s` are reused
+unchanged from the Mapper 31 target — none of them are Mapper 31-specific;
+only the entry point (`mappers/mapper69_main.s`, replacing `core/main.s`)
+and the register HAL (`mappers/mapper69_s5b.s`, replacing `mapper31.s`)
+differ. `core/ppu.s`'s `upload_image` (the `--image` PNG feature) is Mapper
+31-specific and isn't called on this target — see `mapper69_main.s`'s own
+header comment for how it still satisfies `ppu.s`'s unconditional imports of
+a few `--image`-only symbols with harmless dummies, rather than forking
+`ppu.s` itself. `--image` isn't supported on Mapper 69 yet.
+
+Verified against *Gimmick!* (the one Sunsoft 5B NSF in the local test set —
+see "Test assets"): boots correctly in Mesen (mapper/PRG/CHR detected
+right, song/artist/copyright render, STOP/TRACK 01/106/TIME 00:00 shows the
+expected boot state) and plays/switches tracks the same way Mapper 31 does.
+Like Mapper 31's own `current_song`/`track_changed` bookkeeping (see above),
+this target's zero-page variables are equally exposed to being overwritten
+by the ripped NSF's own code, which has no reserved zero-page range of its
+own - a real commercial engine doing this over a long play session is an
+already-accepted, not Mapper-69-specific, risk.
+
 ## Repository layout
 
 ```
@@ -251,17 +304,20 @@ arbitrary (non-$8000) `LoadAddress` work at all.
 /cc65                       vendored cc65 toolchain (gitignored, see below)
 ```
 
-Only the Mapper 31 (plain 2A03) path works end-to-end: `nsf2nes convert`
-parses the NSF header, generates `nes_player/core/song.inc`
-(`NSF2NES.Core/SongIncGenerator.cs`) and a matching `nes_player/mappers/mapper31.cfg`
-(`NSF2NES.Core/Mapper31CfgGenerator.cs`), and invokes `ca65`/`ld65`
-(`NSF2NES.Core/Mapper31RomBuilder.cs`) to produce a `.nes`. Small,
-non-bankswitched builds have been verified to actually play in Mesen,
-including switching tracks: Left/Right on controller 1 advance/rewind
-through the NSF's songs (wrapping at `NSF_TOTAL_SONGS`) and start the new one
-playing (re-calling `NSF_INIT_ADDR`); Start toggles play/stop — while
-playing it stops (mutes the APU, no `NSF_INIT_ADDR` call), while stopped it
-restarts the current track from the beginning (`NSF_INIT_ADDR` again) — see
+The Mapper 31 (plain 2A03) and Mapper 69 (Sunsoft 5B / FME-7) paths work
+end-to-end: `nsf2nes convert` parses the NSF header, generates the mapper's
+`.inc`/`.cfg` fixtures, and invokes `ca65`/`ld65` to produce a `.nes`.
+
+Mapper 31: generates `nes_player/core/song.inc` (`NSF2NES.Core/SongIncGenerator.cs`)
+and a matching `nes_player/mappers/mapper31.cfg`
+(`NSF2NES.Core/Mapper31CfgGenerator.cs`), invoked from
+`NSF2NES.Core/Mapper31RomBuilder.cs`. Small, non-bankswitched builds have
+been verified to actually play in Mesen, including switching tracks:
+Left/Right on controller 1 advance/rewind through the NSF's songs (wrapping
+at `NSF_TOTAL_SONGS`) and start the new one playing (re-calling
+`NSF_INIT_ADDR`); Start toggles play/stop — while playing it stops (mutes
+the APU, no `NSF_INIT_ADDR` call), while stopped it restarts the current
+track from the beginning (`NSF_INIT_ADDR` again) — see
 `nmi_handler`/`init_current_song`/`call_nsf_init` in
 `core/main.s`/`core/song.s` and `check_start_button` in `core/input.s`.
 Nothing plays until the first Left/Right/Start press after boot, and
@@ -270,17 +326,34 @@ song/artist/copyright, current track number, an elapsed-time-on-track
 counter (`mm:ss`, resets on track switch — see `song.s`'s
 `draw_timer`/`init_current_song` and `main.s`'s `nmi_handler`), and a
 STOP/PLAY status line (`song.s`'s `draw_status`) on screen; there's no
-selectable track *list* yet. `song.inc`,
-`mappers/mapper31.cfg`, `res/image.inc`, and `res/image.s` are all build
-artifacts now — gitignored, regenerated on every conversion
-(`mapper31.cfg` by `NSF2NES.Core/Mapper31CfgGenerator.cs`, sized to the NSF
-being converted — see "Mapper 31: driver code must live at $F000"; the two
-`res/image.*` files by `NSF2NES.Core/ImageIncGenerator.cs`, see "Menu
-artwork (`--image`)" below), not hand-maintained. The other mapper HAL
-modules (`mappers/mapper24_vrc6.s`
-etc.) are still empty placeholders that exist only to fix the file layout;
-`MapperSelector` picks the right mapper for them, but `NSF2NES.Cli` refuses
-to build for anything other than Mapper 31 so far.
+selectable track *list* yet. `song.inc`, `mappers/mapper31.cfg`,
+`res/image.inc`, and `res/image.s` are all build artifacts now — gitignored,
+regenerated on every conversion (`mapper31.cfg` by
+`NSF2NES.Core/Mapper31CfgGenerator.cs`, sized to the NSF being converted —
+see "Mapper 31: driver code must live at $F000"; the two `res/image.*` files
+by `NSF2NES.Core/ImageIncGenerator.cs`, see "Menu artwork (`--image`)"
+below), not hand-maintained.
+
+Mapper 69 (Sunsoft 5B / FME-7): reuses `core/{apu,ppu,decimal,input,song}.s`
+unchanged (none of them are Mapper 31-specific) behind its own entry point,
+`mappers/mapper69_main.s`, and its own register HAL,
+`mappers/mapper69_s5b.s` (`mapper69_init`) — see "Mapper 69: a fixed 32KB
+static layout" below for why its design differs from Mapper 31's. Generates
+`nes_player/mappers/mapper69_song.inc` (`NSF2NES.Core/Mapper69SongIncGenerator.cs`)
+against the hand-written, fixed `nes_player/mappers/mapper69.cfg` (no
+per-NSF sizing needed, unlike `mapper31.cfg`), invoked from
+`NSF2NES.Core/Mapper69RomBuilder.cs`. Verified against *Gimmick!*
+(`Sunsoft5B`, `Mapper69Sunsoft5B`) — boots correctly in Mesen (mapper/PRG/CHR
+detected right, song/artist/copyright render, STOP/TRACK/TIME show the
+expected boot state) and plays/switches tracks the same way Mapper 31 does,
+sharing all of `input.s`/`song.s` unchanged. No `--image` support yet (see
+`mapper69_main.s`'s own header comment).
+
+The other mapper HAL modules (`mappers/mapper24_vrc6.s`,
+`mapper85_vrc7.s`, `mapper5_mmc5.s`, `mapper19_n163.s`) are still empty
+placeholders that exist only to fix the file layout; `MapperSelector` picks
+the right mapper for them, but `NSF2NES.Cli` refuses to build for anything
+other than Mapper 31/69 so far.
 
 ## Toolchain setup
 
@@ -393,6 +466,12 @@ for image data at all).
   NSFs that bankswitch again during playback may misbehave. Fixing this in
   general requires patching the ripped driver's bankswitch opcodes to target
   the real mapper's registers — planned for V2.
+- Mapper 69's static layout only ever addresses six of the header's eight
+  bankswitch bytes; the two destined for `$E000`/`$F000` are never
+  reproduced (see "Mapper 69: a fixed 32KB static layout"), and an NSF whose
+  `NSF_INIT_ADDR`/`NSF_PLAY_ADDR` itself resolves inside that range is
+  refused outright rather than converted incorrectly. No `--image` support
+  yet on this target either.
 - FDS (Famicom Disk System) audio is not supported. It is a disk-based system
   with its own BIOS, not a cartridge expansion chip, and doesn't fit the
   "patch a ROM" model the same way.
@@ -405,8 +484,8 @@ for image data at all).
 
 ## Roadmap
 
-- **V1** — NSF 1.0/2.0 parsing ✅, mapper table above (Mapper 31 generation ✅,
-  others not implemented), static bankswitch ✅, dynamic bankswitch / larger
+- **V1** — NSF 1.0/2.0 parsing ✅, mapper table above (Mapper 31 ✅, Mapper 69
+  ✅, others not implemented), static bankswitch ✅, dynamic bankswitch / larger
   PRG data on Mapper 31 ✅, track switching (Left/Right) and play/stop
   toggle + restart (Start) ✅, on-screen "Now Playing" display
   (title/artist/copyright, current track number, play/stop status) ✅,

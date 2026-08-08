@@ -33,14 +33,16 @@ STATUS_ROW = 24
 STATUS_TEXT_WIDTH = 5
 STATUS_COL = SCREEN_CENTER_COL - (STATUS_TEXT_WIDTH / 2)
 
-.importzp current_song, track_changed
+; Plain .import for these - see input.s's own comment for why (general RAM
+; on Mapper 69, unchanged zero page on Mapper 31).
+.import current_song, track_changed
+.import player_state, status_changed
+.import timer_frames, timer_seconds, timer_minutes
 .importzp str_ptr_lo, str_ptr_hi
 .importzp nsf_init_a, nsf_init_x, nsf_init_y
-.importzp timer_frames, timer_seconds, timer_minutes
 .importzp NSF_STARTING_SONG, NSF_TOTAL_SONGS
 .importzp PPUCTRL_NMI_OFF
 .importzp TRACK_COL ; computed in main.s - see its own comment for why
-.importzp player_state, status_changed
 .importzp PLAYER_STOPPED, PLAYER_PLAYING
 .import song_name_str, artist_str, copyright_str
 .import ppu_goto, print_string, ascii_to_tile, enable_rendering, wait_vblank
