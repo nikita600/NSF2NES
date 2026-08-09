@@ -1,10 +1,15 @@
 using System.Collections.ObjectModel;
+using System.Runtime.InteropServices;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using NSF2NES.Core;
+using Nes2Bpp = NSF2NES.Nes2Bpp;
 
 namespace NSF2NES.Gui;
 
@@ -12,6 +17,7 @@ public partial class MainWindow : Window
 {
     private readonly ObservableCollection<string> _files = [];
     private bool _isConverting;
+    private PreviewImages? _previewImages;
 
     public MainWindow()
     {
@@ -25,6 +31,10 @@ public partial class MainWindow : Window
         BrowseOutputButton.Click += OnBrowseOutputClick;
         BrowseImageButton.Click += OnBrowseImageClick;
         ConvertButton.Click += OnConvertClick;
+        BrowsePreviewImageButton.Click += OnBrowsePreviewImageClick;
+        RefreshPreviewButton.Click += OnRefreshPreviewClick;
+        PreviewStageList.SelectionChanged += (_, _) => UpdatePreviewImageControl();
+        PreviewStageList.SelectedIndex = 3;
 
         AddHandler(DragDrop.DropEvent, OnDrop);
     }
@@ -239,6 +249,134 @@ public partial class MainWindow : Window
         Log($"Wrote {outputPath}");
         Log("");
         return true;
+    }
+
+    private async void OnBrowsePreviewImageClick(object? sender, RoutedEventArgs e)
+    {
+        IReadOnlyList<IStorageFile> picked = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Select image (128x128 PNG)",
+            AllowMultiple = false,
+            FileTypeFilter = [new FilePickerFileType("PNG images") { Patterns = ["*.png"] }],
+        });
+
+        string? path = picked.Count > 0 ? picked[0].TryGetLocalPath() : null;
+        if (path is not null)
+        {
+            PreviewImagePathBox.Text = path;
+        }
+    }
+
+    private async void OnRefreshPreviewClick(object? sender, RoutedEventArgs e)
+    {
+        string? imagePath = string.IsNullOrWhiteSpace(PreviewImagePathBox.Text) ? null : PreviewImagePathBox.Text;
+        if (imagePath is null)
+        {
+            ClearPreviewImages();
+            PreviewStatusText.Text = "Select an image first.";
+            return;
+        }
+
+        RefreshPreviewButton.IsEnabled = false;
+        PreviewStatusText.Text = "Rendering…";
+
+        try
+        {
+            _previewImages = await Task.Run(() => RenderPreview(imagePath));
+            UpdatePreviewImageControl();
+            PreviewStatusText.Text = "Pick a stage above to inspect it.";
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException)
+        {
+            ClearPreviewImages();
+            PreviewStatusText.Text = $"Failed: {ex.Message}";
+        }
+        finally
+        {
+            RefreshPreviewButton.IsEnabled = true;
+        }
+    }
+
+    private void ClearPreviewImages()
+    {
+        _previewImages = null;
+        PreviewImageControl.Source = null;
+    }
+
+    private void UpdatePreviewImageControl()
+    {
+        PreviewImageControl.Source = (_previewImages, PreviewStageList.SelectedIndex) switch
+        {
+            (null, _) => null,
+            (var images, 0) => images.Value.Source,
+            (var images, 1) => images.Value.Background,
+            (var images, 2) => images.Value.Sprites,
+            (var images, _) => images.Value.Final,
+        };
+    }
+
+    private readonly record struct PreviewImages(WriteableBitmap Source, WriteableBitmap Background, WriteableBitmap Sprites, WriteableBitmap Final);
+
+    // Mirrors the options ImageIncGenerator.Generate uses to build the actual
+    // ROM image data, so the preview matches what upload_image (ppu.s) shows.
+    // Renders every stage Converter.Run produces (see NSF2NES.Nes2Bpp.ConvertResult):
+    // the fitted source, the background-only render, the sprite-only render, and
+    // the final background+sprite composite.
+    private static PreviewImages RenderPreview(string imagePath)
+    {
+        var options = new Nes2Bpp.Options
+        {
+            Input = imagePath,
+            TilesW = ImageIncGenerator.ImageTilesW,
+            TilesH = ImageIncGenerator.ImageTilesH,
+            Fit = "stretch",
+            BgPalettes = ImageIncGenerator.ImageBgPalettes,
+            SprPalettes = ImageIncGenerator.ImageSprPalettes,
+            MaxSprites = ImageIncGenerator.ImageMaxSprites,
+            BgTileLimit = ImageIncGenerator.ImageBgTileLimit,
+            Backdrop = ImageIncGenerator.SharedBackdrop,
+        };
+
+        Nes2Bpp.ConvertResult result = Nes2Bpp.Converter.Run(options);
+        return new PreviewImages(
+            ToBitmap(result.Target),
+            ToBitmap(result.BgImage),
+            ToBitmap(result.SprImage),
+            ToBitmap(result.FinalImage));
+    }
+
+    private static WriteableBitmap ToBitmap(Nes2Bpp.Image image)
+    {
+        var bitmap = new WriteableBitmap(
+            new PixelSize(image.Width, image.Height),
+            new Vector(96, 96),
+            PixelFormat.Bgra8888,
+            AlphaFormat.Opaque);
+
+        var buffer = new byte[image.Width * image.Height * 4];
+        for (int i = 0, si = 0; si < image.Rgb.Length; i += 4, si += 3)
+        {
+            buffer[i] = image.Rgb[si + 2];
+            buffer[i + 1] = image.Rgb[si + 1];
+            buffer[i + 2] = image.Rgb[si];
+            buffer[i + 3] = 255;
+        }
+
+        using ILockedFramebuffer fb = bitmap.Lock();
+        int rowBytes = image.Width * 4;
+        if (fb.RowBytes == rowBytes)
+        {
+            Marshal.Copy(buffer, 0, fb.Address, buffer.Length);
+        }
+        else
+        {
+            for (int y = 0; y < image.Height; y++)
+            {
+                Marshal.Copy(buffer, y * rowBytes, fb.Address + y * fb.RowBytes, rowBytes);
+            }
+        }
+
+        return bitmap;
     }
 
     private void Log(string line) =>

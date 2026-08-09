@@ -6,41 +6,80 @@
         MinWidth="560" MinHeight="420"
         DragDrop.AllowDrop="True">
 
-    <Grid Margin="12" RowDefinitions="Auto,Auto,Auto,Auto,*" ColumnDefinitions="*">
+    <TabControl>
+        <TabItem Header="Convert">
+            <Grid Margin="12" RowDefinitions="Auto,Auto,Auto,Auto,*" ColumnDefinitions="*">
 
-        <TextBlock Grid.Row="0" Margin="0,0,0,8" TextWrapping="Wrap"
-                   Text="Drop .nsf files here, or use &quot;Add files…&quot;. Each one becomes a .nes next to itself, unless you pick an output folder below." />
+                <TextBlock Grid.Row="0" Margin="0,0,0,8" TextWrapping="Wrap"
+                           Text="Drop .nsf files here, or use &quot;Add files…&quot;. Each one becomes a .nes next to itself, unless you pick an output folder below." />
 
-        <Grid Grid.Row="1" Margin="0,0,0,8" ColumnDefinitions="*,Auto,Auto,Auto">
-            <ListBox x:Name="FilesList" Grid.Column="0" Height="120" SelectionMode="Multiple" />
-            <StackPanel Grid.Column="1" Margin="8,0,0,0" Spacing="4">
-                <Button x:Name="AddFilesButton" Content="Add files…" HorizontalAlignment="Stretch" />
-                <Button x:Name="RemoveFilesButton" Content="Remove" HorizontalAlignment="Stretch" />
-                <Button x:Name="ClearFilesButton" Content="Clear" HorizontalAlignment="Stretch" />
-            </StackPanel>
-        </Grid>
+                <Grid Grid.Row="1" Margin="0,0,0,8" ColumnDefinitions="*,Auto,Auto,Auto">
+                    <ListBox x:Name="FilesList" Grid.Column="0" Height="120" SelectionMode="Multiple" />
+                    <StackPanel Grid.Column="1" Margin="8,0,0,0" Spacing="4">
+                        <Button x:Name="AddFilesButton" Content="Add files…" HorizontalAlignment="Stretch" />
+                        <Button x:Name="RemoveFilesButton" Content="Remove" HorizontalAlignment="Stretch" />
+                        <Button x:Name="ClearFilesButton" Content="Clear" HorizontalAlignment="Stretch" />
+                    </StackPanel>
+                </Grid>
 
-        <Grid Grid.Row="2" Margin="0,0,0,4" ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto">
-            <TextBlock Grid.Row="0" Grid.Column="0" Text="Output folder (optional):" VerticalAlignment="Center" Margin="0,0,8,4" />
-            <TextBox Grid.Row="0" Grid.Column="1" x:Name="OutputFolderBox" Margin="0,0,8,4" />
-            <Button Grid.Row="0" Grid.Column="2" x:Name="BrowseOutputButton" Content="Browse…" Margin="0,0,0,4" />
+                <Grid Grid.Row="2" Margin="0,0,0,4" ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto">
+                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Output folder (optional):" VerticalAlignment="Center" Margin="0,0,8,4" />
+                    <TextBox Grid.Row="0" Grid.Column="1" x:Name="OutputFolderBox" Margin="0,0,8,4" />
+                    <Button Grid.Row="0" Grid.Column="2" x:Name="BrowseOutputButton" Content="Browse…" Margin="0,0,0,4" />
 
-            <TextBlock Grid.Row="1" Grid.Column="0" Text="Image (optional):" VerticalAlignment="Center" Margin="0,0,8,0" />
-            <TextBox Grid.Row="1" Grid.Column="1" x:Name="ImagePathBox" Margin="0,0,8,0" />
-            <Button Grid.Row="1" Grid.Column="2" x:Name="BrowseImageButton" Content="Browse…" />
-        </Grid>
+                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Image (optional):" VerticalAlignment="Center" Margin="0,0,8,0" />
+                    <TextBox Grid.Row="1" Grid.Column="1" x:Name="ImagePathBox" Margin="0,0,8,0" />
+                    <Button Grid.Row="1" Grid.Column="2" x:Name="BrowseImageButton" Content="Browse…" />
+                </Grid>
 
-        <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,8,0,8" Spacing="8">
-            <Button x:Name="ConvertButton" Content="Convert" FontWeight="Bold" Padding="16,6" />
-            <TextBlock x:Name="StatusText" VerticalAlignment="Center" Opacity="0.7" />
-        </StackPanel>
+                <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,8,0,8" Spacing="8">
+                    <Button x:Name="ConvertButton" Content="Convert" FontWeight="Bold" Padding="16,6" />
+                    <TextBlock x:Name="StatusText" VerticalAlignment="Center" Opacity="0.7" />
+                </StackPanel>
 
-        <TextBox Grid.Row="4" x:Name="LogBox"
-                  IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
-                  FontFamily="Consolas,Menlo,monospace"
-                  VerticalContentAlignment="Top"
-                  ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Auto" />
+                <TextBox Grid.Row="4" x:Name="LogBox"
+                          IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
+                          FontFamily="Consolas,Menlo,monospace"
+                          VerticalContentAlignment="Top"
+                          ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Auto" />
 
-    </Grid>
+            </Grid>
+        </TabItem>
+
+        <TabItem Header="Image preview">
+            <Grid Margin="12" RowDefinitions="Auto,Auto,Auto,Auto,*" ColumnDefinitions="*">
+
+                <TextBlock Grid.Row="0" Margin="0,0,0,8" TextWrapping="Wrap"
+                           Text="Pick a 128x128 PNG and see every step of the nes_2bpp pipeline that turns it into NES background/sprite tiles (same palette/tile/sprite budget the ROM build uses)." />
+
+                <Grid Grid.Row="1" Margin="0,0,0,8" ColumnDefinitions="Auto,*,Auto,Auto">
+                    <TextBlock Grid.Column="0" Text="Image:" VerticalAlignment="Center" Margin="0,0,8,0" />
+                    <TextBox Grid.Column="1" x:Name="PreviewImagePathBox" Margin="0,0,8,0" />
+                    <Button Grid.Column="2" x:Name="BrowsePreviewImageButton" Content="Browse…" Margin="0,0,8,0" />
+                    <Button Grid.Column="3" x:Name="RefreshPreviewButton" Content="Generate preview" />
+                </Grid>
+
+                <TextBlock Grid.Row="2" x:Name="PreviewStatusText" Margin="0,0,0,8" Opacity="0.7" />
+
+                <ListBox x:Name="PreviewStageList" Grid.Row="3" Margin="0,0,0,8" SelectionMode="Single">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="Horizontal" Spacing="4" />
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBoxItem Content="1. Source (fitted)" />
+                    <ListBoxItem Content="2. Background layer" />
+                    <ListBoxItem Content="3. Sprite layer" />
+                    <ListBoxItem Content="4. Final (background + sprites)" />
+                </ListBox>
+
+                <Border Grid.Row="4" BorderBrush="Gray" BorderThickness="1">
+                    <Image x:Name="PreviewImageControl" Stretch="Uniform"
+                           RenderOptions.BitmapInterpolationMode="None" />
+                </Border>
+
+            </Grid>
+        </TabItem>
+    </TabControl>
 
 </Window>
