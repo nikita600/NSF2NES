@@ -125,6 +125,13 @@ public static class Converter
         int unitRows = th / (sh / 8);
         int nUnits = unitRows * tw;
 
+        // Метатайл 16x16 = 2x2 тайла = 4 юнита (sh=8) или 2 юнита (sh=16).
+        // Кандидаты в спрайты ниже - целые метатайлы, не отдельные юниты (см.
+        // BuildBlockUnits): так фон и спрайт вместе реально способны дать до
+        // 7 цветов равномерно по всей площади блока, а не только в его худшем
+        // куске, пока остальная часть того же метатайла остаётся на 4 цветах.
+        List<int>[] blockUnits = BuildBlockUnits(bw, bh, tw, unitRows, sh);
+
         int[] chosenUnits = null;
         int[] chosenPal = null;
         List<int[]> sprPalettes = null;
@@ -155,62 +162,112 @@ public static class Converter
                 }
 
             var unitCost = MakeUnitsD(pxCost, W, tw, sh, nUnits, npxUnit);
-            var unitErr = new double[nUnits];
-            for (int u = 0; u < nUnits; u++) { double s = 0; foreach (double v in unitCost[u]) s += v; unitErr[u] = s; }
-
-            int ncand = Math.Min(nUnits, Math.Max(o.MaxSprites * 6, 64));
-            var cand = Enumerable.Range(0, nUnits).OrderByDescending(u => unitErr[u])
-                                 .Take(ncand).Where(u => unitErr[u] > 0).ToArray();
-            if (cand.Length == 0) { chosenUnits = null; break; }
-
             var quUnits = MakeUnitsI(qu, W, tw, sh, nUnits, npxUnit);
-            var cu = cand.Select(u => quUnits[u]).ToArray();
-            var cbg = cand.Select(u => unitCost[u]).ToArray();
+
+            // кандидаты - метатайлы с хотя бы одним валидным (не в нулевой
+            // строке) юнитом и ненулевой суммарной ошибкой фона
+            var candBlocks = new List<int>();
+            var blockErrList = new List<double>();
+            for (int b = 0; b < blockUnits.Length; b++)
+            {
+                if (blockUnits[b].Count == 0) continue;
+                double err = 0;
+                foreach (int u in blockUnits[b]) foreach (double v in unitCost[u]) err += v;
+                if (err <= 0) continue;
+                candBlocks.Add(b);
+                blockErrList.Add(err);
+            }
+            if (candBlocks.Count == 0) { chosenUnits = null; break; }
+
+            // все пиксели юнитов одного метатайла объединяются в одного
+            // кандидата, чтобы FitSprites подобрал ОДНУ общую палитру на весь
+            // блок, а не разные палитры для его соседних кусков
+            var cu = new int[candBlocks.Count][];
+            var cbg = new double[candBlocks.Count][];
+            for (int bi = 0; bi < candBlocks.Count; bi++)
+            {
+                List<int> units = blockUnits[candBlocks[bi]];
+                var colBuf = new List<int>(units.Count * npxUnit);
+                var costBuf = new List<double>(units.Count * npxUnit);
+                foreach (int u in units)
+                {
+                    colBuf.AddRange(quUnits[u]);
+                    costBuf.AddRange(unitCost[u]);
+                }
+                cu[bi] = colBuf.ToArray();
+                cbg[bi] = costBuf.ToArray();
+            }
 
             var (sPals, sAssign, sCost) = FitSprites(cu, cbg, o.SprPalettes);
 
-            var gain = new double[cand.Length];
-            for (int i = 0; i < cand.Length; i++) gain[i] = unitErr[cand[i]] - sCost[i];
-            var order = Enumerable.Range(0, cand.Length).OrderByDescending(i => gain[i]).ToArray();
+            var gain = new double[candBlocks.Count];
+            for (int i = 0; i < candBlocks.Count; i++) gain[i] = blockErrList[i] - sCost[i];
+            var order = Enumerable.Range(0, candBlocks.Count).OrderByDescending(i => gain[i]).ToArray();
 
             var rowUsed = new int[th + 2];
-            var picked = new List<int>();
-            foreach (int oi in order)
+            var pickedBlocks = new List<int>();
+            int spentSprites = 0;
+            foreach (int bi in order)
             {
-                if (gain[oi] <= o.MinGain || picked.Count >= o.MaxSprites) break;
-                int u = cand[oi];
-                int r0 = (u / tw) * (sh / 8);
-                // OAM.y всегда рисуется со сдвигом +1: спрайт на нулевой строке
-                // сканирования физически невозможен
-                if (r0 == 0) continue;
-                int rows = sh / 8;
+                if (gain[bi] <= o.MinGain) break;
+                if (spentSprites >= o.MaxSprites) break;
+
+                List<int> units = blockUnits[candBlocks[bi]];
+                if (spentSprites + units.Count > o.MaxSprites) continue;
+
                 bool ok = true;
                 if (o.MaxPerScanline > 0)
-                    for (int r = r0; r < r0 + rows; r++)
-                        if (rowUsed[r] >= o.MaxPerScanline) { ok = false; break; }
+                {
+                    foreach (int u in units)
+                    {
+                        int r0 = (u / tw) * (sh / 8);
+                        int rows = sh / 8;
+                        for (int r = r0; r < r0 + rows; r++)
+                            if (rowUsed[r] >= o.MaxPerScanline) { ok = false; break; }
+                        if (!ok) break;
+                    }
+                }
                 if (!ok) continue;
-                for (int r = r0; r < r0 + rows; r++) rowUsed[r]++;
-                picked.Add(oi);
+
+                foreach (int u in units)
+                {
+                    int r0 = (u / tw) * (sh / 8);
+                    int rows = sh / 8;
+                    for (int r = r0; r < r0 + rows; r++) rowUsed[r]++;
+                }
+                spentSprites += units.Count;
+                pickedBlocks.Add(bi);
             }
 
-            if (picked.Count == 0) { chosenUnits = null; break; }
+            if (pickedBlocks.Count == 0) { chosenUnits = null; break; }
 
-            chosenUnits = picked.Select(i => cand[i]).ToArray();
-            chosenPal = picked.Select(i => sAssign[i]).ToArray();
+            var pickedUnits = new List<int>();
+            var pickedPal = new List<int>();
+            foreach (int bi in pickedBlocks)
+            {
+                foreach (int u in blockUnits[candBlocks[bi]])
+                {
+                    pickedUnits.Add(u);
+                    pickedPal.Add(sAssign[bi]);
+                }
+            }
+            chosenUnits = pickedUnits.ToArray();
+            chosenPal = pickedPal.ToArray();
             sprPalettes = sPals;
 
             // маска пикселей, закрытых непрозрачным спрайтом
             Array.Fill(mask, true);
-            for (int k = 0; k < picked.Count; k++)
+            for (int k = 0; k < chosenUnits.Length; k++)
             {
-                int li = picked[k];
-                int u = cand[li];
-                var p = sPals[sAssign[li]];
+                int u = chosenUnits[k];
+                var p = sPals[chosenPal[k]];
                 int y0 = (u / tw) * sh, x0 = (u % tw) * 8;
+                int[] unitCol = quUnits[u];
+                double[] unitBgCost = unitCost[u];
                 for (int j = 0; j < npxUnit; j++)
                 {
-                    double m = Math.Min(Math.Min(D[cu[li][j]][p[0]], D[cu[li][j]][p[1]]), D[cu[li][j]][p[2]]);
-                    if (m < cbg[li][j])
+                    double m = Math.Min(Math.Min(D[unitCol[j]][p[0]], D[unitCol[j]][p[1]]), D[unitCol[j]][p[2]]);
+                    if (m < unitBgCost[j])
                         mask[(y0 + j / 8) * W + x0 + (j % 8)] = false;
                 }
             }
@@ -723,6 +780,41 @@ public static class Converter
             for (int j = 0; j < npx; j++) r[u][j] = map[(y0 + j / 8) * W + x0 + (j % 8)];
         }
         return r;
+    }
+
+    /// <summary>
+    /// Юниты (8x8 или 8x16 - размер спрайта), сгруппированные по метатайлу
+    /// 16x16px (тот же bw*bh, что и у фоновых палитр в FitBackground). Спрайты
+    /// выделяются ниже целыми группами: метатайл либо получает все свои
+    /// юниты из этого списка с одной общей палитрой (честные до 7 цветов на
+    /// всей площади блока - 4 фоновых + 3 спрайтовых), либо не получает ни
+    /// одного, без наполовину подправленных блоков.
+    ///
+    /// Юниты нулевой тайловой строки исключены сразу: OAM.y хранится со
+    /// сдвигом -1, так что спрайт на нулевой строке экрана физически
+    /// невозможен независимо от того, какому метатайлу он принадлежит бы -
+    /// включать такой юнит в бюджет блока было бы нечестно (блок выглядел бы
+    /// "выгоднее", чем он реально может стать).
+    /// </summary>
+    static List<int>[] BuildBlockUnits(int bw, int bh, int tw, int unitRows, int sh)
+    {
+        var blockUnits = new List<int>[bw * bh];
+        for (int i = 0; i < blockUnits.Length; i++) blockUnits[i] = new List<int>();
+
+        int rowsPerUnit = sh / 8;
+        for (int uy = 0; uy < unitRows; uy++)
+        {
+            int tileY0 = uy * rowsPerUnit;
+            if (tileY0 == 0) continue;
+            int by = tileY0 / 2;
+            if (by >= bh) continue;
+            for (int ux = 0; ux < tw; ux++)
+            {
+                int bx = ux / 2;
+                blockUnits[by * bw + bx].Add(uy * tw + ux);
+            }
+        }
+        return blockUnits;
     }
 
     static double UnitCost(int[] u, double[] bg, int[] pal)
