@@ -47,7 +47,7 @@
         </TabItem>
 
         <TabItem Header="Image preview">
-            <Grid Margin="12" RowDefinitions="Auto,Auto,Auto,Auto,*" ColumnDefinitions="*">
+            <Grid Margin="12" RowDefinitions="Auto,Auto,Auto,Auto,*,Auto" ColumnDefinitions="*">
 
                 <TextBlock Grid.Row="0" Margin="0,0,0,8" TextWrapping="Wrap"
                            Text="Pick a 128x128 PNG and see every step of the nes_2bpp pipeline that turns it into NES background/sprite tiles (same palette/tile/sprite budget the ROM build uses)." />
@@ -77,6 +77,61 @@
                     <Image x:Name="PreviewImageControl" Stretch="Uniform"
                            RenderOptions.BitmapInterpolationMode="None" />
                 </Border>
+
+                <StackPanel Grid.Row="5" Margin="0,8,0,0" Spacing="4">
+                    <TextBlock Text="Palette (as written to $3F00-$3F1F)" FontWeight="SemiBold" />
+                    <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                        <StackPanel x:Name="PreviewPaletteRows" Orientation="Vertical" Spacing="2" />
+                    </ScrollViewer>
+                </StackPanel>
+
+            </Grid>
+        </TabItem>
+
+        <TabItem Header="Block ceiling">
+            <Grid Margin="12" RowDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto" ColumnDefinitions="*">
+
+                <TextBlock Grid.Row="0" Margin="0,0,0,8" TextWrapping="Wrap"
+                           Text="Quality ceiling, not a buildable ROM: each block gets its own independent 4-color background palette plus its own 3-color sprite layer, with no shared 4-palettes-per-screen limit and no OAM/scanline budget - shows the best nes_2bpp's background+sprite trick can do per block (up to 7 colors) if palettes and sprites were unlimited." />
+
+                <Grid Grid.Row="1" Margin="0,0,0,8" ColumnDefinitions="Auto,*,Auto,Auto">
+                    <TextBlock Grid.Column="0" Text="Image:" VerticalAlignment="Center" Margin="0,0,8,0" />
+                    <TextBox Grid.Column="1" x:Name="CeilingImagePathBox" Margin="0,0,8,0" />
+                    <Button Grid.Column="2" x:Name="BrowseCeilingImageButton" Content="Browse…" Margin="0,0,8,0" />
+                    <Button Grid.Column="3" x:Name="RefreshCeilingButton" Content="Generate" />
+                </Grid>
+
+                <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,8" Spacing="16">
+                    <TextBlock Text="Block size:" VerticalAlignment="Center" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <RadioButton x:Name="BlockSize16Radio" GroupName="CeilingBlockSize" Content="16x16" IsChecked="True" />
+                        <RadioButton x:Name="BlockSize32Radio" GroupName="CeilingBlockSize" Content="32x32" />
+                    </StackPanel>
+                </StackPanel>
+
+                <TextBlock Grid.Row="3" x:Name="CeilingStatusText" Margin="0,0,0,8" Opacity="0.7" />
+
+                <ListBox x:Name="CeilingStageList" Grid.Row="4" Margin="0,0,0,8" SelectionMode="Single">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="Horizontal" Spacing="4" />
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBoxItem Content="1. Source (fitted)" />
+                    <ListBoxItem Content="2. Background layer" />
+                    <ListBoxItem Content="3. Sprite layer" />
+                    <ListBoxItem Content="4. Final (background + sprites)" />
+                </ListBox>
+
+                <Border Grid.Row="5" BorderBrush="Gray" BorderThickness="1">
+                    <Image x:Name="CeilingImageControl" Stretch="Uniform"
+                           RenderOptions.BitmapInterpolationMode="None" />
+                </Border>
+
+                <StackPanel Grid.Row="6" Margin="0,8,0,0" Spacing="4">
+                    <TextBlock Text="Distinct NES colors used across all blocks (not grouped into hardware palettes - not buildable as-is)" FontWeight="SemiBold" />
+                    <WrapPanel x:Name="CeilingPaletteSwatches" />
+                </StackPanel>
 
             </Grid>
         </TabItem>

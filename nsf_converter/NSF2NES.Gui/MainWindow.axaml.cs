@@ -4,6 +4,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Platform.Storage;
@@ -18,6 +20,7 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<string> _files = [];
     private bool _isConverting;
     private PreviewImages? _previewImages;
+    private PreviewImages? _ceilingImages;
 
     public MainWindow()
     {
@@ -35,6 +38,10 @@ public partial class MainWindow : Window
         RefreshPreviewButton.Click += OnRefreshPreviewClick;
         PreviewStageList.SelectionChanged += (_, _) => UpdatePreviewImageControl();
         PreviewStageList.SelectedIndex = 3;
+        BrowseCeilingImageButton.Click += OnBrowseCeilingImageClick;
+        RefreshCeilingButton.Click += OnRefreshCeilingClick;
+        CeilingStageList.SelectionChanged += (_, _) => UpdateCeilingImageControl();
+        CeilingStageList.SelectedIndex = 3;
 
         AddHandler(DragDrop.DropEvent, OnDrop);
     }
@@ -282,8 +289,10 @@ public partial class MainWindow : Window
 
         try
         {
-            _previewImages = await Task.Run(() => RenderPreview(imagePath));
+            (PreviewImages images, Nes2Bpp.ConvertResult result) = await Task.Run(() => RenderPreview(imagePath));
+            _previewImages = images;
             UpdatePreviewImageControl();
+            UpdatePreviewPalette(result);
             PreviewStatusText.Text = "Pick a stage above to inspect it.";
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException)
@@ -301,6 +310,7 @@ public partial class MainWindow : Window
     {
         _previewImages = null;
         PreviewImageControl.Source = null;
+        PreviewPaletteRows.Children.Clear();
     }
 
     private void UpdatePreviewImageControl()
@@ -322,7 +332,7 @@ public partial class MainWindow : Window
     // Renders every stage Converter.Run produces (see NSF2NES.Nes2Bpp.ConvertResult):
     // the fitted source, the background-only render, the sprite-only render, and
     // the final background+sprite composite.
-    private static PreviewImages RenderPreview(string imagePath)
+    private static (PreviewImages Images, Nes2Bpp.ConvertResult Result) RenderPreview(string imagePath)
     {
         var options = new Nes2Bpp.Options
         {
@@ -338,11 +348,165 @@ public partial class MainWindow : Window
         };
 
         Nes2Bpp.ConvertResult result = Nes2Bpp.Converter.Run(options);
-        return new PreviewImages(
+        var images = new PreviewImages(
             ToBitmap(result.Target),
             ToBitmap(result.BgImage),
             ToBitmap(result.SprImage),
             ToBitmap(result.FinalImage));
+        return (images, result);
+    }
+
+    // Backdrop is index 0 of every row in BgPalRgb already (see Converter.PalRgb) -
+    // background palettes give up their own $3Fx0 slot to it (setup_palette), so
+    // showing it there matches what upload_image actually writes to $3F00-$3F1F.
+    private void UpdatePreviewPalette(Nes2Bpp.ConvertResult result)
+    {
+        PreviewPaletteRows.Children.Clear();
+
+        for (int p = 0; p < result.BgPalRgb.Length; p++)
+        {
+            Color?[] colors = [.. result.BgPalRgb[p].Select(rgb => (Color?)ToColor(rgb))];
+            PreviewPaletteRows.Children.Add(BuildPaletteRow($"BG{p}", colors));
+        }
+
+        for (int p = 0; p < result.SprPalettes.Count; p++)
+        {
+            Color?[] colors = [null, .. result.SprPalettes[p].Select(ci => (Color?)ToColor(Nes2Bpp.NesPalette.UsableRgb[ci]))];
+            PreviewPaletteRows.Children.Add(BuildPaletteRow($"SPR{p}", colors));
+        }
+    }
+
+    private async void OnBrowseCeilingImageClick(object? sender, RoutedEventArgs e)
+    {
+        IReadOnlyList<IStorageFile> picked = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Select image (PNG)",
+            AllowMultiple = false,
+            FileTypeFilter = [new FilePickerFileType("PNG images") { Patterns = ["*.png"] }],
+        });
+
+        string? path = picked.Count > 0 ? picked[0].TryGetLocalPath() : null;
+        if (path is not null)
+        {
+            CeilingImagePathBox.Text = path;
+        }
+    }
+
+    private async void OnRefreshCeilingClick(object? sender, RoutedEventArgs e)
+    {
+        string? imagePath = string.IsNullOrWhiteSpace(CeilingImagePathBox.Text) ? null : CeilingImagePathBox.Text;
+        if (imagePath is null)
+        {
+            ClearCeilingImages();
+            CeilingStatusText.Text = "Select an image first.";
+            return;
+        }
+
+        int blockSize = BlockSize32Radio.IsChecked == true ? 32 : 16;
+
+        RefreshCeilingButton.IsEnabled = false;
+        CeilingStatusText.Text = "Rendering…";
+
+        try
+        {
+            (PreviewImages images, Nes2Bpp.BlockCeilingResult result) = await Task.Run(() => RenderCeiling(imagePath, blockSize));
+            _ceilingImages = images;
+            UpdateCeilingImageControl();
+            UpdateCeilingPalette(result);
+            CeilingStatusText.Text = $"{result.UsedColors.Length} distinct NES colors used in total (real hardware shows at most ~25 at once).";
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException)
+        {
+            ClearCeilingImages();
+            CeilingStatusText.Text = $"Failed: {ex.Message}";
+        }
+        finally
+        {
+            RefreshCeilingButton.IsEnabled = true;
+        }
+    }
+
+    private void ClearCeilingImages()
+    {
+        _ceilingImages = null;
+        CeilingImageControl.Source = null;
+        CeilingPaletteSwatches.Children.Clear();
+    }
+
+    private void UpdateCeilingImageControl()
+    {
+        CeilingImageControl.Source = (_ceilingImages, CeilingStageList.SelectedIndex) switch
+        {
+            (null, _) => null,
+            (var images, 0) => images.Value.Source,
+            (var images, 1) => images.Value.Background,
+            (var images, 2) => images.Value.Sprites,
+            (var images, _) => images.Value.Final,
+        };
+    }
+
+    // Independent per-block quality ceiling (see NSF2NES.Nes2Bpp.Converter.RunBlockCeiling):
+    // no shared palette/OAM budget, so every block gets its own full 4+3 color
+    // treatment. Not encodable to a real ROM - purely a visual reference for
+    // how much the background+sprite layering trick can buy per block.
+    private static (PreviewImages Images, Nes2Bpp.BlockCeilingResult Result) RenderCeiling(string imagePath, int blockSize)
+    {
+        var options = new Nes2Bpp.BlockCeilingOptions { Input = imagePath, BlockSize = blockSize };
+        Nes2Bpp.BlockCeilingResult result = Nes2Bpp.Converter.RunBlockCeiling(options);
+        var images = new PreviewImages(
+            ToBitmap(result.Target),
+            ToBitmap(result.BgImage),
+            ToBitmap(result.SprImage),
+            ToBitmap(result.FinalImage));
+        return (images, result);
+    }
+
+    // Flat, deduplicated - blocks are independent, so there is no grouping
+    // into 4-color hardware palettes here (see BlockCeilingResult.UsedColors).
+    private void UpdateCeilingPalette(Nes2Bpp.BlockCeilingResult result)
+    {
+        CeilingPaletteSwatches.Children.Clear();
+        foreach (int ci in result.UsedColors)
+        {
+            CeilingPaletteSwatches.Children.Add(CreateSwatch(ToColor(Nes2Bpp.NesPalette.UsableRgb[ci])));
+        }
+    }
+
+    private static Color ToColor(double[] rgb) => Color.FromRgb((byte)rgb[0], (byte)rgb[1], (byte)rgb[2]);
+
+    private static StackPanel BuildPaletteRow(string label, IReadOnlyList<Color?> colors)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0, Margin = new Thickness(0, 0, 0, 2) };
+        row.Children.Add(new TextBlock
+        {
+            Text = label, Width = 44, VerticalAlignment = VerticalAlignment.Center,
+            FontFamily = new FontFamily("Consolas,Menlo,monospace"),
+        });
+        foreach (Color? c in colors)
+        {
+            row.Children.Add(CreateSwatch(c));
+        }
+        return row;
+    }
+
+    // null = transparent (sprite palette slot 0 - there is no color there on real hardware).
+    private static Border CreateSwatch(Color? color)
+    {
+        var border = new Border
+        {
+            Width = 22, Height = 22, Margin = new Thickness(2),
+            BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1),
+            Background = color is { } c ? new SolidColorBrush(c) : Brushes.Transparent,
+        };
+        if (color is null)
+        {
+            border.Child = new TextBlock
+            {
+                Text = "T", FontSize = 10, Opacity = 0.6,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            };
+        }
+        return border;
     }
 
     private static WriteableBitmap ToBitmap(Nes2Bpp.Image image)

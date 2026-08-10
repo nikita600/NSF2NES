@@ -41,7 +41,7 @@ public sealed class ConvertResult
     public bool[] SprAlpha;
 }
 
-public static class Converter
+public static partial class Converter
 {
     static readonly double[][] D = NesPalette.Dist;
     static readonly int NU = NesPalette.Usable.Length;
