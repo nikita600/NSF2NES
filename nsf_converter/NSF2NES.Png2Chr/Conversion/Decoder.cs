@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace NSF2NES.Nes2Bpp;
+namespace NSF2NES.Png2Chr;
 
 /// <summary>
 /// Собирает картинку обратно из бинарников строго по правилам PPU.

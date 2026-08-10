@@ -11,7 +11,7 @@ using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using NSF2NES.Core;
-using Nes2Bpp = NSF2NES.Nes2Bpp;
+using Png2Chr = NSF2NES.Png2Chr;
 
 namespace NSF2NES.Gui;
 
@@ -289,7 +289,7 @@ public partial class MainWindow : Window
 
         try
         {
-            (PreviewImages images, Nes2Bpp.ConvertResult result) = await Task.Run(() => RenderPreview(imagePath));
+            (PreviewImages images, Png2Chr.ConvertResult result) = await Task.Run(() => RenderPreview(imagePath));
             _previewImages = images;
             UpdatePreviewImageControl();
             UpdatePreviewPalette(result);
@@ -329,12 +329,12 @@ public partial class MainWindow : Window
 
     // Mirrors the options ImageIncGenerator.Generate uses to build the actual
     // ROM image data, so the preview matches what upload_image (ppu.s) shows.
-    // Renders every stage Converter.Run produces (see NSF2NES.Nes2Bpp.ConvertResult):
+    // Renders every stage Converter.Run produces (see NSF2NES.Png2Chr.ConvertResult):
     // the fitted source, the background-only render, the sprite-only render, and
     // the final background+sprite composite.
-    private static (PreviewImages Images, Nes2Bpp.ConvertResult Result) RenderPreview(string imagePath)
+    private static (PreviewImages Images, Png2Chr.ConvertResult Result) RenderPreview(string imagePath)
     {
-        var options = new Nes2Bpp.Options
+        var options = new Png2Chr.Options
         {
             Input = imagePath,
             TilesW = ImageIncGenerator.ImageTilesW,
@@ -347,7 +347,7 @@ public partial class MainWindow : Window
             Backdrop = ImageIncGenerator.SharedBackdrop,
         };
 
-        Nes2Bpp.ConvertResult result = Nes2Bpp.Converter.Run(options);
+        Png2Chr.ConvertResult result = Png2Chr.Converter.Run(options);
         var images = new PreviewImages(
             ToBitmap(result.Target),
             ToBitmap(result.BgImage),
@@ -359,7 +359,7 @@ public partial class MainWindow : Window
     // Backdrop is index 0 of every row in BgPalRgb already (see Converter.PalRgb) -
     // background palettes give up their own $3Fx0 slot to it (setup_palette), so
     // showing it there matches what upload_image actually writes to $3F00-$3F1F.
-    private void UpdatePreviewPalette(Nes2Bpp.ConvertResult result)
+    private void UpdatePreviewPalette(Png2Chr.ConvertResult result)
     {
         PreviewPaletteRows.Children.Clear();
 
@@ -371,7 +371,7 @@ public partial class MainWindow : Window
 
         for (int p = 0; p < result.SprPalettes.Count; p++)
         {
-            Color?[] colors = [null, .. result.SprPalettes[p].Select(ci => (Color?)ToColor(Nes2Bpp.NesPalette.UsableRgb[ci]))];
+            Color?[] colors = [null, .. result.SprPalettes[p].Select(ci => (Color?)ToColor(Png2Chr.NesPalette.UsableRgb[ci]))];
             PreviewPaletteRows.Children.Add(BuildPaletteRow($"SPR{p}", colors));
         }
     }
@@ -409,7 +409,7 @@ public partial class MainWindow : Window
 
         try
         {
-            (PreviewImages images, Nes2Bpp.BlockCeilingResult result) = await Task.Run(() => RenderCeiling(imagePath, blockSize));
+            (PreviewImages images, Png2Chr.BlockCeilingResult result) = await Task.Run(() => RenderCeiling(imagePath, blockSize));
             _ceilingImages = images;
             UpdateCeilingImageControl();
             UpdateCeilingPalette(result);
@@ -445,14 +445,14 @@ public partial class MainWindow : Window
         };
     }
 
-    // Independent per-block quality ceiling (see NSF2NES.Nes2Bpp.Converter.RunBlockCeiling):
+    // Independent per-block quality ceiling (see NSF2NES.Png2Chr.Converter.RunBlockCeiling):
     // no shared palette/OAM budget, so every block gets its own full 4+3 color
     // treatment. Not encodable to a real ROM - purely a visual reference for
     // how much the background+sprite layering trick can buy per block.
-    private static (PreviewImages Images, Nes2Bpp.BlockCeilingResult Result) RenderCeiling(string imagePath, int blockSize)
+    private static (PreviewImages Images, Png2Chr.BlockCeilingResult Result) RenderCeiling(string imagePath, int blockSize)
     {
-        var options = new Nes2Bpp.BlockCeilingOptions { Input = imagePath, BlockSize = blockSize };
-        Nes2Bpp.BlockCeilingResult result = Nes2Bpp.Converter.RunBlockCeiling(options);
+        var options = new Png2Chr.BlockCeilingOptions { Input = imagePath, BlockSize = blockSize };
+        Png2Chr.BlockCeilingResult result = Png2Chr.Converter.RunBlockCeiling(options);
         var images = new PreviewImages(
             ToBitmap(result.Target),
             ToBitmap(result.BgImage),
@@ -463,12 +463,12 @@ public partial class MainWindow : Window
 
     // Flat, deduplicated - blocks are independent, so there is no grouping
     // into 4-color hardware palettes here (see BlockCeilingResult.UsedColors).
-    private void UpdateCeilingPalette(Nes2Bpp.BlockCeilingResult result)
+    private void UpdateCeilingPalette(Png2Chr.BlockCeilingResult result)
     {
         CeilingPaletteSwatches.Children.Clear();
         foreach (int ci in result.UsedColors)
         {
-            CeilingPaletteSwatches.Children.Add(CreateSwatch(ToColor(Nes2Bpp.NesPalette.UsableRgb[ci])));
+            CeilingPaletteSwatches.Children.Add(CreateSwatch(ToColor(Png2Chr.NesPalette.UsableRgb[ci])));
         }
     }
 
@@ -509,7 +509,7 @@ public partial class MainWindow : Window
         return border;
     }
 
-    private static WriteableBitmap ToBitmap(Nes2Bpp.Image image)
+    private static WriteableBitmap ToBitmap(Png2Chr.Image image)
     {
         var bitmap = new WriteableBitmap(
             new PixelSize(image.Width, image.Height),

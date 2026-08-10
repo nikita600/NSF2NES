@@ -333,7 +333,7 @@ page_loop:
 .endproc
 
 ; Uploads the optional --image PNG (NSF2NES.Cli, converted by
-; NSF2NES.Core/ImageIncGenerator.cs via NSF2NES.Nes2Bpp) centered on the
+; NSF2NES.Core/ImageIncGenerator.cs via NSF2NES.Png2Chr) centered on the
 ; screen (IMAGE_ROW/IMAGE_COL above) - a no-op when no image was supplied for
 ; this build (IMAGE_TILE_COUNT = 0, set in the generated res/image.inc), so
 ; it's always safe to call unconditionally.
@@ -353,7 +353,7 @@ page_loop:
 ;    attribute cells those tiles fall into) - see ImageIncGenerator.cs
 ;    (BuildAttributes) for the row/col -> attribute-byte math.
 ;  - Sprite CHR: image_spr_chr into pattern table 1 ($1000, see
-;    enable_rendering above) - only present if nes2bpp's second pass actually
+;    enable_rendering above) - only present if png2chr's second pass actually
 ;    used any (IMAGE_SPR_CHR_PAGES, can be 0 even with a valid image).
 ;  - Sprite palette: image_spr_pal, the same burst trick as the background
 ;    palette but 15 bytes from $3F11 (see ImageIncGenerator.cs,
@@ -581,9 +581,9 @@ attr_shift_done:
     jmp attr_block_row_loop    ; instead, gated by this inverted branch
 attr_block_row_done:
 
-    ; Sprite layer: nes2bpp's second pass, painted on top wherever the
+    ; Sprite layer: png2chr's second pass, painted on top wherever the
     ; background alone couldn't hit the target color (up to 3 more colors
-    ; per 8x8 cell via sprite priority) - see NSF2NES.Nes2Bpp/README.md "Как
+    ; per 8x8 cell via sprite priority) - see NSF2NES.Png2Chr/README.md "Как
     ; это работает" and ImageIncGenerator.cs's type doc comment for the
     ; color-budget math.
 .if IMAGE_SPR_CHR_PAGES > 0

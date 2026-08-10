@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
 
-namespace NSF2NES.Nes2Bpp;
+namespace NSF2NES.Png2Chr;
 
 /// <summary>
 /// Минимальный PNG без внешних зависимостей: чтение (типы 0/2/3/4/6,

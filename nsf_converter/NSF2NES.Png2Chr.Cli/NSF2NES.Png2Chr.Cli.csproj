@@ -5,9 +5,13 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <AssemblyName>nes2bpp</AssemblyName>
-    <RootNamespace>NSF2NES.Nes2Bpp</RootNamespace>
+    <AssemblyName>png2chr</AssemblyName>
+    <RootNamespace>NSF2NES.Png2Chr</RootNamespace>
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NSF2NES.Png2Chr\NSF2NES.Png2Chr.csproj" />
+  </ItemGroup>
 
 </Project>

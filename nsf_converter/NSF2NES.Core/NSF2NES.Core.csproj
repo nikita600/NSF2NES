@@ -7,7 +7,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\NSF2NES.Nes2Bpp\NSF2NES.Nes2Bpp.csproj" />
+    <ProjectReference Include="..\NSF2NES.Png2Chr\NSF2NES.Png2Chr.csproj" />
   </ItemGroup>
 
 </Project>

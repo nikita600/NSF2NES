@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace NSF2NES.Nes2Bpp;
+namespace NSF2NES.Png2Chr;
 
 public static class Program
 {
@@ -123,10 +123,10 @@ public static class Program
 
     static void Usage()
     {
-        Console.WriteLine(@"nes2bpp -- PNG в двухслойную графику NES (фон + спрайты)
+        Console.WriteLine(@"png2chr -- PNG в двухслойную графику NES (фон + спрайты)
 
-  nes2bpp <input.png> [-o каталог] [ключи]
-  nes2bpp decode <каталог> [-o check.png]
+  png2chr <input.png> [-o каталог] [ключи]
+  png2chr decode <каталог> [-o check.png]
 
 Ключи:
   -o, --out <dir>          каталог результата (по умолчанию nes_out)

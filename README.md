@@ -299,7 +299,8 @@ already-accepted, not Mapper-69-specific, risk.
   /NSF2NES.Core            NSF/NSFe parsing, mapper selection, .s generation, cc65 invocation
   /NSF2NES.Cli             command-line entry point
   /NSF2NES.Core.Tests
-  /NSF2NES.Nes2Bpp         PNG -> NES CHR/nametable/palette converter (nes2bpp), used by ImageIncGenerator
+  /NSF2NES.Png2Chr         PNG -> NES CHR/nametable/palette converter library (png2chr), used by ImageIncGenerator
+  /NSF2NES.Png2Chr.Cli     standalone png2chr command-line entry point
 /NSF                       local NSF test assets (gitignored, see below)
 /cc65                       vendored cc65 toolchain (gitignored, see below)
 ```
@@ -397,13 +398,13 @@ song/artist/copyright top-left in rows 1/3/5, TRACK/TIME bottom-center in
 rows 26/28), so there's no text/image collision regardless of NSF header
 field length.
 
-Conversion goes through `NSF2NES.Nes2Bpp` (the nes2bpp PNG-to-CHR tool,
-`nsf_converter/NSF2NES.Nes2Bpp`, ported into this solution as a library) via
+Conversion goes through `NSF2NES.Png2Chr` (the png2chr PNG-to-CHR tool,
+`nsf_converter/NSF2NES.Png2Chr`, ported into this solution as a library) via
 `NSF2NES.Core/ImageIncGenerator.cs`, forced to a 16x16 tile / 128x128px
-canvas so it fits without cropping or scaling surprises, using nes2bpp's
+canvas so it fits without cropping or scaling surprises, using png2chr's
 normal two-layer conversion — background tiles plus a sprite layer painted
 on top wherever the background alone can't hit the target color (see
-`nsf_converter/NSF2NES.Nes2Bpp/README.md` "Как это работает"). Background
+`nsf_converter/NSF2NES.Png2Chr/README.md` "Как это работает"). Background
 tiles land in pattern-table tiles 64+ (right after the font's 64 tiles,
 `res/font.s`) and give up background palette 0 to the font's black/white
 (`core/ppu.s` `setup_palette`), leaving 3 background palettes for the image
@@ -413,7 +414,7 @@ this player uses it) with the full 4-palette sprite budget (up to 16 unique
 tiles), since sprite palette RAM ($3F10-$3F1F) is entirely separate from the
 background's ($3F00-$3F0F) and isn't shared with the font. Total color
 budget: 1 shared backdrop + 3 background palettes + 4 sprite palettes x 3
-colors each = up to 22 colors, close to nes2bpp's usual 25-color (13 bg + 12
+colors each = up to 22 colors, close to png2chr's usual 25-color (13 bg + 12
 sprite) full-screen ceiling.
 
 This CHR/nametable/palette/OAM data (up to ~4KB) doesn't fit alongside the

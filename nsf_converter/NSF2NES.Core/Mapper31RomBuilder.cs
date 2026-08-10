@@ -8,7 +8,7 @@ public static class Mapper31RomBuilder
 {
     /// <param name="imagePath">
     /// Optional 128x128 PNG shown centered on the on-screen menu (NSF2NES.Cli
-    /// --image) - converted via NSF2NES.Nes2Bpp/ImageIncGenerator.cs, stored in
+    /// --image) - converted via NSF2NES.Png2Chr/ImageIncGenerator.cs, stored in
     /// its own reserved ROM bank (see Mapper31CfgGenerator.Generate hasImage).
     /// Null skips the image entirely (upload_image, core/ppu.s, becomes a
     /// no-op, and no bank is reserved for it).

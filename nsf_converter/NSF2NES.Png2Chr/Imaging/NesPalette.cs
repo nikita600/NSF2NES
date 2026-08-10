@@ -1,4 +1,4 @@
-namespace NSF2NES.Nes2Bpp;
+namespace NSF2NES.Png2Chr;
 
 public static class NesPalette
 {

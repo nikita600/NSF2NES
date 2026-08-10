@@ -1,4 +1,4 @@
-# nes2bpp (C#) — PNG → NES 2bpp, два слоя (фон + спрайты)
+# png2chr (C#) — PNG → NES CHR/nametable/палитра, два слоя (фон + спрайты)
 
 Порт питоновской версии на .NET 8. Раскладывает картинку на **слой фона**
 и **слой спрайтов**, чтобы обойти цветовые ограничения NES: до 25 цветов
@@ -7,11 +7,15 @@
 
 ## Сборка и запуск
 
-Часть решения `nsf_converter` (`NSF2NES.slnx`), собирается вместе с остальными
-проектами: `dotnet build nsf_converter/NSF2NES.slnx`.
+Код разложен на два проекта: `NSF2NES.Png2Chr` — библиотека (весь алгоритм,
+без `Main`; её же как DLL подключают `NSF2NES.Core` и `NSF2NES.Gui`) и
+`NSF2NES.Png2Chr.Cli` — тонкая обвязка с разбором аргументов, которая
+собирается в исполняемый `png2chr`. Оба — часть решения `nsf_converter`
+(`NSF2NES.slnx`), собираются вместе с остальными проектами:
+`dotnet build nsf_converter/NSF2NES.slnx`.
 
 ```bash
-cd nsf_converter/NSF2NES.Nes2Bpp
+cd nsf_converter/NSF2NES.Png2Chr.Cli
 dotnet build -c Release
 dotnet run -c Release -- picture.png -o out --sprite-height 16
 dotnet run -c Release -- decode out          # проверка: собрать картинку обратно
@@ -22,7 +26,7 @@ dotnet run -c Release -- decode out          # проверка: собрать 
 ```bash
 dotnet publish -c Release -r linux-x64 --self-contained
 # win-x64 / osx-arm64 — по вкусу
-./bin/Release/net8.0/linux-x64/publish/nes2bpp picture.png -o out
+./bin/Release/net8.0/linux-x64/publish/png2chr picture.png -o out
 ```
 
 **Зависимостей нет вообще.** PNG читается и пишется своим кодом поверх
@@ -34,14 +38,21 @@ NuGet на уровне решения.
 
 ## Файлы
 
+Каждый класс — в своём файле, файлы разложены по папкам:
+
 | Файл | Что внутри |
 |---|---|
-| `Png.cs` | чтение PNG (типы 0/2/3/4/6, глубина 1/2/4/8/16, без interlace), запись truecolor, ресайз |
-| `NesPalette.cs` | мастер-палитра 2C02, список безопасных цветов, перевод в CIE Lab, матрица расстояний |
-| `Converter.cs` | весь алгоритм: подбор палитр фона, слой спрайтов, редукция тайлов |
-| `Writer.cs` | CHR, nametable, attributes, OAM, палитры, превью, отчёт |
-| `Decoder.cs` | обратная сборка по правилам PPU для самопроверки |
-| `Program.cs` | разбор аргументов |
+| `Imaging/Image.cs` | чтение PNG (типы 0/2/3/4/6, глубина 1/2/4/8/16, без interlace), запись truecolor, ресайз |
+| `Imaging/NesPalette.cs` | мастер-палитра 2C02, список безопасных цветов, перевод в CIE Lab, матрица расстояний |
+| `Models/Options.cs` | параметры `Converter.Run` |
+| `Models/ConvertResult.cs` | результат `Converter.Run`: тайлы, карты, палитры, превью-слои |
+| `Models/BlockCeilingOptions.cs` | параметры `Converter.RunBlockCeiling` |
+| `Models/BlockCeilingResult.cs` | результат `Converter.RunBlockCeiling` |
+| `Conversion/Converter.cs` | основной алгоритм: подбор палитр фона, слой спрайтов, редукция тайлов |
+| `Conversion/Converter.BlockCeiling.cs` | `Converter` (partial): диагностический потолок качества без бюджета железа |
+| `Conversion/Writer.cs` | CHR, nametable, attributes, OAM, палитры, превью, отчёт |
+| `Conversion/Decoder.cs` | обратная сборка по правилам PPU для самопроверки |
+| `../NSF2NES.Png2Chr.Cli/Program.cs` | разбор аргументов, точка входа `png2chr` |
 
 ## Как это работает
 
@@ -165,7 +176,7 @@ NuGet на уровне решения.
 
 Это больше не так: отбор спрайтов (`--iters`) переписан так, чтобы бюджет
 выделялся целыми метатайлами 16×16, а не отдельными юнитами 8×8/8×16 (см.
-"Как это работает", пункт 4, и `docs/nes2bpp-algorithm.md` в корне
+"Как это работает", пункт 4, и `docs/png2chr-algorithm.md` в корне
 репозитория) — числа с питоновским портом больше не совпадают 1:1.
 
 ## Практические советы
