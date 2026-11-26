@@ -1,4 +1,4 @@
-# Как работает `nes_2bpp` (NSF2NES.Png2Chr) — подробный разбор алгоритма
+# Как работает `png2chr` (NSF2NES.Png2Chr) — подробный разбор алгоритма
 
 Этот документ разбирает `nsf_converter/NSF2NES.Png2Chr/Conversion/Converter.cs`
 (плюс `Imaging/NesPalette.cs` и `Conversion/Writer.cs`) построчно по стадиям

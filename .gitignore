@@ -93,3 +93,6 @@ nsf_converter/.idea/*
 /nes_player/mappers/mapper69_song.inc
 /nes_player/res/image.inc
 /nes_player/res/image.s
+
+### Claude Code project settings (kept local)
+/.claude/
