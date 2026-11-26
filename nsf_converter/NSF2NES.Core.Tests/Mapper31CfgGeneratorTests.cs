@@ -100,4 +100,31 @@ public class Mapper31CfgGeneratorTests
         Assert.Contains("RAM:    start = $0200, size = $0100, type = rw, file = \"\";", cfg);
         Assert.Contains("RAMCODE:  load = LAST, run = RAM,        type = rw, define = yes;", cfg);
     }
+
+    [Fact]
+    public void Compute_WithImageReservesSpriteAndBackgroundBanksBeforeTheDriver()
+    {
+        // 10 data banks + driver + image background + image sprites = 13 -> 16.
+        var layout = Mapper31CfgGenerator.BankLayout.Compute(pad: 0, nsfDataLength: 40000, hasImage: true);
+
+        Assert.Equal(16, layout.TotalBanks);
+        Assert.Equal(15, layout.DriverBankIndex);
+        Assert.Equal(14, layout.ImageBankIndex);
+        Assert.Equal(13, layout.ImageSprBankIndex);
+    }
+
+    [Fact]
+    public void Generate_WithImageLaysOutSpriteBankBeforeBackgroundBank()
+    {
+        // Memory areas are written in declaration order, so this order is what
+        // puts IMAGESPRBANK at TotalBanks-3 and IMAGEBANK at TotalBanks-2.
+        string cfg = Mapper31CfgGenerator.Generate(pad: 0, nsfDataLength: 40000, hasImage: true);
+
+        Assert.Contains("PRG:    start = $8000, size = $D000", cfg);
+        int spr = cfg.IndexOf("IMAGESPRBANK: start = $E000, size = $1000", StringComparison.Ordinal);
+        int bg = cfg.IndexOf("IMAGEBANK: start = $E000, size = $1000", StringComparison.Ordinal);
+        int last = cfg.IndexOf("LAST:   start = $F000", StringComparison.Ordinal);
+        Assert.True(spr >= 0 && spr < bg && bg < last);
+        Assert.Contains("IMAGESPRDATA: load = IMAGESPRBANK, start = $E000", cfg);
+    }
 }

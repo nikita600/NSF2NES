@@ -128,7 +128,8 @@ attr_lo:           .res 1
 attr_quadrant:     .res 1
 attr_byte:         .res 1
 NSF_IMAGE_BANK = 0
-.exportzp NSF_IMAGE_BANK
+NSF_IMAGE_SPR_BANK = 0
+.exportzp NSF_IMAGE_BANK, NSF_IMAGE_SPR_BANK
 
 .exportzp str_ptr_lo, str_ptr_hi, nt_lo, nt_hi
 .exportzp dec100, dec10, dec1

@@ -15,6 +15,18 @@ public class SongIncGeneratorTests
     }
 
     [Fact]
+    public void Generate_EmitsBothImageBanksWhenImagePresent()
+    {
+        NsfHeader header = BuildHeader(bankswitchInit: new byte[8]);
+
+        // 100 bytes -> 8 banks (floor): driver 7, image background 6, image sprites 5.
+        string result = SongIncGenerator.Generate(header, @"C:\songs	est.nsf", nsfDataLength: 100, hasImage: true);
+
+        Assert.Contains("NSF_IMAGE_BANK    = 6", result);
+        Assert.Contains("NSF_IMAGE_SPR_BANK = 5", result);
+    }
+
+    [Fact]
     public void Generate_UsesHeaderTableForRegisters0To6WhenBankswitched()
     {
         byte[] table = [1, 0, 0, 0, 0, 0, 0, 2];

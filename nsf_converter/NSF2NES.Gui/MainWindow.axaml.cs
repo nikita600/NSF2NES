@@ -330,7 +330,7 @@ public partial class MainWindow : Window
 
         try
         {
-            string[] spr = ((PreviewSpritesBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "16x8").Split('x');
+            string[] spr = ((PreviewSpritesBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "64x8").Split('x');
             int maxSprites = int.Parse(spr[0]), spriteHeight = int.Parse(spr[1]);
             (PreviewImages images, Png2Chr.ConvertResult result) =
                 await Task.Run(() => RenderPreview(imagePath, settings, maxSprites, spriteHeight));

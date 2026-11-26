@@ -50,6 +50,13 @@ public static class Mapper31CfgGenerator
         /// </summary>
         public int ImageBankIndex => TotalBanks - 2;
 
+        /// <summary>
+        /// Physical bank for the image's sprite layer (IMAGESPRBANK/IMAGESPRDATA: sprite
+        /// CHR, sprite palette, OAM) when HasImageBank - right before ImageBankIndex. Its own
+        /// bank because the background data alone nearly fills ImageBankIndex.
+        /// </summary>
+        public int ImageSprBankIndex => TotalBanks - 3;
+
         /// <summary>iNES header PRG-ROM-size byte (16KB units).</summary>
         public int PrgRomUnits => TotalBanks / BanksPerPrgRomUnit;
 
@@ -80,7 +87,7 @@ public static class Mapper31CfgGenerator
         {
             long paddedLength = pad + nsfDataLength;
             int dataBanks = (int)((paddedLength + BankSize - 1) / BankSize);
-            int reservedBanks = hasImage ? 2 : 1; // driver (+ image, if any)
+            int reservedBanks = ReservedBanks(hasImage);
             int rawTotalBanks = Math.Max(dataBanks + reservedBanks, MinTotalBanks);
             int totalBanks = NextPowerOfTwo(rawTotalBanks);
 
@@ -94,6 +101,9 @@ public static class Mapper31CfgGenerator
 
             return new BankLayout { DataBanks = dataBanks, TotalBanks = totalBanks, HasImageBank = hasImage };
         }
+
+        /// <summary>Driver bank, plus the image's background and sprite banks if any.</summary>
+        public static int ReservedBanks(bool hasImage) => hasImage ? 3 : 1;
 
         private static int NextPowerOfTwo(int value)
         {
@@ -113,7 +123,7 @@ public static class Mapper31CfgGenerator
     public static string Generate(int pad, long nsfDataLength, bool hasImage)
     {
         BankLayout layout = BankLayout.Compute(pad, nsfDataLength, hasImage);
-        int reservedBanks = hasImage ? 2 : 1;
+        int reservedBanks = BankLayout.ReservedBanks(hasImage);
         int prgDataSize = (layout.TotalBanks - reservedBanks) * BankLayout.BankSize;
 
         var sb = new StringBuilder();
@@ -128,7 +138,7 @@ public static class Mapper31CfgGenerator
         sb.AppendLine("#    larger than the 16-bit address space without ld65 range errors.");
         if (hasImage)
         {
-            sb.AppendLine("#  - IMAGEBANK holds IMAGEDATA (the --image PNG's CHR/nametable/palette/OAM -");
+            sb.AppendLine("#  - IMAGEBANK holds IMAGEDATA (the --image PNG's background CHR/nametable/palette -");
             sb.AppendLine("#    see NSF2NES.Core/ImageIncGenerator.cs), genuinely anchored at $E000: this");
             sb.AppendLine("#    data is read through Mapper 31 bank-select register 6 ($5FFE), which");
             sb.AppendLine("#    core/ppu.s's upload_image temporarily points at this bank (NSF_IMAGE_BANK,");
@@ -136,6 +146,8 @@ public static class Mapper31CfgGenerator
             sb.AppendLine("#    upload_image's own comments. It's the second-to-last physical bank,");
             sb.AppendLine("#    right before the driver's own (LAST), so its bank number is always");
             sb.AppendLine("#    TotalBanks-2 regardless of how large NSFDATA is.");
+            sb.AppendLine("#  - IMAGESPRBANK holds IMAGESPRDATA (the image's sprite CHR/palette/OAM),");
+            sb.AppendLine("#    also anchored at $E000 and read the same way, at TotalBanks-3.");
         }
         sb.AppendLine("#  - LAST holds CODE + VECTORS, genuinely anchored at $F000: this is the other");
         sb.AppendLine("#    memory area whose addresses are real (JMP/JSR/.addr all resolve within");
@@ -156,7 +168,7 @@ public static class Mapper31CfgGenerator
             (hasImage ? "," : "."));
         if (hasImage)
         {
-            sb.AppendLine("# plus one bank reserved for --image PNG data (BankLayout.Compute, hasImage).");
+            sb.AppendLine("# plus two banks reserved for --image PNG data (BankLayout.Compute, hasImage).");
         }
         sb.AppendLine();
         sb.AppendLine("MEMORY {");
@@ -166,6 +178,7 @@ public static class Mapper31CfgGenerator
         sb.AppendLine($"    PRG:    start = $8000, size = ${prgDataSize:X}, file = %O, fill = yes;");
         if (hasImage)
         {
+            sb.AppendLine("    IMAGESPRBANK: start = $E000, size = $1000, file = %O, fill = yes;");
             sb.AppendLine("    IMAGEBANK: start = $E000, size = $1000, file = %O, fill = yes;");
         }
         sb.AppendLine("    LAST:   start = $F000, size = $1000, file = %O, fill = yes;");
@@ -177,6 +190,7 @@ public static class Mapper31CfgGenerator
         sb.AppendLine("    NSFDATA:  load = PRG,                    type = ro;");
         if (hasImage)
         {
+            sb.AppendLine("    IMAGESPRDATA: load = IMAGESPRBANK, start = $E000, type = ro;");
             sb.AppendLine("    IMAGEDATA: load = IMAGEBANK, start = $E000, type = ro;");
         }
         sb.AppendLine("    CODE:     load = LAST, start = $F000,    type = ro;");

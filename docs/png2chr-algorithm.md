@@ -35,7 +35,7 @@ shared backdrop, 64 sprites, 8 per scanline.
 
 `ImageIncGenerator.cs` runs it for the 128x128 menu image with 4 background
 palettes and 192 tiles (the font takes 64 tiles), 4 sprite
-palettes, 16 sprites, backdrop `$0F`, fit `stretch`. With `--image-gray` it adds
+palettes, 64 sprites (8x8, own ROM bank), backdrop `$0F`, fit `stretch`. With `--image-gray` it adds
 `--grayscale --dither ordered`: `$00/$10/$30` plus the `$0F` backdrop form one
 palette, so only the tile limit costs detail.
 `--image-tint N` sets `TintHues` instead (`Converter.Tint.cs`): each free palette

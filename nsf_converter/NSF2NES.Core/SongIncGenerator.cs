@@ -40,6 +40,7 @@ public static class SongIncGenerator
         // there's no image; upload_image never reads it in that case
         // (IMAGE_TILE_COUNT = 0, res/image.inc), so the value is unused.
         byte imageBankIndex = hasImage ? checked((byte)layout.ImageBankIndex) : (byte)0;
+        byte imageSprBankIndex = hasImage ? checked((byte)layout.ImageSprBankIndex) : (byte)0;
 
         // The song's own, un-clobbered page for slot 7 ($F000-$FFFF): the
         // header's own table when bankswitched, or the natural identity page
@@ -89,6 +90,7 @@ public static class SongIncGenerator
         sb.AppendLine($"NSF_DRIVER_REG7   = {driverPageIndex}");
         sb.AppendLine($"NSF_PLAY_NEEDS_REG7_SWAP = {(playEntersDriverSlot ? 1 : 0)}");
         sb.AppendLine($"NSF_IMAGE_BANK    = {imageBankIndex}");
+        sb.AppendLine($"NSF_IMAGE_SPR_BANK = {imageSprBankIndex}");
         sb.AppendLine();
         sb.AppendLine(".segment \"CODE\"");
         sb.AppendLine(".export nsf_bankswitch_init");

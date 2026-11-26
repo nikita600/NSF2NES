@@ -9,7 +9,7 @@
 .importzp str_ptr_lo, str_ptr_hi, nt_lo, nt_hi, image_row
 .importzp attr_block_row, attr_block_col, attr_screen_row, attr_screen_col
 .importzp attr_lo, attr_quadrant, attr_byte
-.importzp NSF_IMAGE_BANK
+.importzp NSF_IMAGE_BANK, NSF_IMAGE_SPR_BANK
 .import nsf_bankswitch_init
 
 .export disable_rendering, wait_vblank, enable_rendering
@@ -585,7 +585,10 @@ attr_block_row_done:
     ; background alone couldn't hit the target color (up to 3 more colors
     ; per 8x8 cell via sprite priority) - see NSF2NES.Png2Chr/README.md "How
     ; it works" and ImageIncGenerator.cs's type doc comment for the
-    ; color-budget math.
+    ; color-budget math. Its data lives in a second bank (IMAGESPRDATA, see
+    ; Mapper31CfgGenerator.cs), swapped into the same slot.
+    lda #NSF_IMAGE_SPR_BANK
+    sta $5FFE
 .if IMAGE_SPR_CHR_PAGES > 0
     lda #$10                  ; sprite pattern table 1 ($1000) - entirely
     ldx #$00                  ; separate from the background's $0000, so

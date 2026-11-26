@@ -35,7 +35,9 @@ namespace NSF2NES.Core;
 /// core/ppu.s upload_image, which does the actual bankswitch-read-restore).
 /// That's what makes ImageBgTileLimit's 192 - the full pattern-table ceiling
 /// after the font - actually reachable, unlike the old design where the ROM
-/// byte budget (not the pattern table) was the binding constraint.
+/// byte budget (not the pattern table) was the binding constraint. The
+/// sprite layer (CHR, palette, OAM) sits in a second bank (IMAGESPRBANK/
+/// IMAGESPRDATA, NSF_IMAGE_SPR_BANK) so it can use the whole OAM.
 /// </summary>
 public static class ImageIncGenerator
 {
@@ -77,22 +79,12 @@ public static class ImageIncGenerator
     public const int ImageBgTileLimit = 256 - FontTileCount;
 
     /// <summary>
-    /// The dedicated image bank is a fixed 4096 bytes (IMAGEBANK,
-    /// Mapper31CfgGenerator.Generate); with ImageBgTileLimit maxed at 192
-    /// tiles (3072 bytes) plus the other fixed-size tables it holds
-    /// (nametable 256B, attributes 64B - one raw byte per 2x2-tile block,
-    /// see BuildAttributes - bg palette 11B, sprite palette 15B, OAM 256B =
-    /// 602B), there's room for exactly one more 256-byte CHR page
-    /// (16 tiles) before the bank overflows - verified against the worst
-    /// case (a maximally noisy source image that defeats png2chr's tile
-    /// dedup entirely, so both layers hit their limits simultaneously).
-    /// Nowhere near png2chr's hardware default (64, the OAM-wide budget for
-    /// a whole screen), but this is a 128x128px centered image, not a full
-    /// screen - real source art needs nowhere near that many corrective
-    /// sprites in practice (png2chr only spends one where the background
-    /// layer's own error there exceeds --min-gain).
+    /// The full OAM. The sprite layer has its own 4KB bank (IMAGESPRBANK,
+    /// Mapper31CfgGenerator.Generate): 64 8x8 tiles (1KB) + palette 15B +
+    /// OAM 256B fit with room to spare. The per-scanline limit (8) is
+    /// enforced by png2chr itself.
     /// </summary>
-    public const int ImageMaxSprites = 16;
+    public const int ImageMaxSprites = 64;
 
     /// <summary>Must match the screen's universal background color (core/ppu.s setup_palette: $0F, black) - <c>$3F00</c> is shared by every background AND sprite palette on real hardware, so the image can't pick its own.</summary>
     public const int SharedBackdrop = 0x0F;
@@ -349,6 +341,9 @@ public static class ImageIncGenerator
         AppendBytes(sb, attributes);
         sb.AppendLine("image_pal:");
         AppendBytes(sb, bgPalette);
+        sb.AppendLine();
+        sb.AppendLine("; Sprite layer: its own bank (IMAGESPRBANK), see upload_image.");
+        sb.AppendLine(".segment \"IMAGESPRDATA\"");
         sb.AppendLine("image_spr_chr:");
         AppendBytes(sb, sprChr.Count > 0 ? sprChr : [0]);
         sb.AppendLine("image_spr_pal:");
