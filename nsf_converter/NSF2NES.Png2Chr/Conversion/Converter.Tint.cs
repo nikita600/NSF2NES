@@ -23,6 +23,9 @@ public static partial class Converter
     // width of the dithered fade at such an edge.
     const double SpriteLeakWeight = 2.0;
     const double SpriteFeatherPx = 4;
+    // Lightness error weight for sprite costs: with ChromaBoost alone, a saturated ramp
+    // whose top is far too dark (flat fill) beats a lighter, less saturated one.
+    const double SpriteLightWeight = 3;
 
     static (int[], int)[] BuildTintRamps()
     {
@@ -257,7 +260,7 @@ public static partial class Converter
             for (int x = 0; x < W; x++)
             {
                 int i = y * W + x;
-                bgCost[i] = RampCost(targetLab[i * 3], targetLab[i * 3 + 1] * ChromaBoost,
+                bgCost[i] = SprCost(targetLab[i * 3], targetLab[i * 3 + 1] * ChromaBoost,
                     targetLab[i * 3 + 2] * ChromaBoost, bgLab[blkAssign[(y / 16) * bw + (x / 16)]]);
             }
 
@@ -273,7 +276,7 @@ public static partial class Converter
                 double l = targetLab[i * 3], a = targetLab[i * 3 + 1] * ChromaBoost, b = targetLab[i * 3 + 2] * ChromaBoost;
                 for (int r = 0; r < nr; r++)
                 {
-                    double g = bgCost[i] - RampCost(l, a, b, sprLab[r]);
+                    double g = bgCost[i] - SprCost(l, a, b, sprLab[r]);
                     if (g > 0) gain[u][r] += g;
                 }
             }
@@ -321,7 +324,7 @@ public static partial class Converter
 
         double Gain(int r, int i)
         {
-            double g = bgCost[i] - RampCost(targetLab[i * 3], targetLab[i * 3 + 1] * ChromaBoost,
+            double g = bgCost[i] - SprCost(targetLab[i * 3], targetLab[i * 3 + 1] * ChromaBoost,
                 targetLab[i * 3 + 2] * ChromaBoost, sprLab[r]);
             return g > 0 ? g : 0;
         }
@@ -390,20 +393,23 @@ public static partial class Converter
         // Where the object continues past an edge into an unpicked unit, opacity fades over
         // the last SpriteFeatherPx pixels (Bayer threshold), so the cut is a dithered
         // transition instead of a straight line. Checked per row/column at that edge.
+        // Pixels lighter than the ramp's top fade the same way toward the (lighter)
+        // background below, so highlights mix top color + background instead of going flat.
         var pats = new byte[units.Count][];
         for (int k = 0; k < units.Count; k++)
         {
             int u = units[k];
             int r = chosen[unitPal[u]];
             double[][] lab = TintRamps[r].cols.Select(c => NesPalette.UsableLab[c]).ToArray();
-            double spread = Math.Max(1, (lab.Max(c => c[0]) - lab.Min(c => c[0])) / 2);
+            double topL = lab.Max(c => c[0]);
+            double spread = Math.Max(1, (topL - lab.Min(c => c[0])) / 2);
             int y0 = (u / tw) * sh, x0 = (u % tw) * 8;
             var pat = new byte[npx];
             for (int j = 0; j < npx; j++)
             {
                 int x = x0 + (j % 8), y = y0 + j / 8, i = y * W + x;
                 double l = targetLab[i * 3], a = targetLab[i * 3 + 1] * ChromaBoost, b = targetLab[i * 3 + 2] * ChromaBoost;
-                if (RampCost(l, a, b, sprLab[r]) >= bgCost[i]) continue;
+                if (SprCost(l, a, b, sprLab[r]) >= bgCost[i]) continue;
                 double alpha = 1;
                 void Fade(int side, int dist, int qx, int qy)
                 {
@@ -415,6 +421,9 @@ public static partial class Converter
                 Fade(1, x0 + 7 - x, x0 + 8, y);
                 Fade(2, y - y0, x, y0 - 1);
                 Fade(3, y0 + sh - 1 - y, x, y0 + sh);
+                double bgTopL = bgLab[blkAssign[(y / 16) * bw + (x / 16)]][^1][0];
+                if (l > topL && bgTopL > topL)
+                    alpha = Math.Min(alpha, 1 - Math.Min(1, (l - topL) / (bgTopL - topL)));
                 if (Bayer4[(y & 3) * 4 + (x & 3)] >= alpha) continue;
                 double ld = l + (Bayer4[(y & 3) * 4 + (x & 3)] - 0.5) * spread * o.DitherStrength;
                 int bk = 0;
@@ -431,7 +440,7 @@ public static partial class Converter
 
     // Squared error of the dithered mix: mean-color error plus the mix's own
     // variance t(1-t)*gap^2, so wide gaps between ramp levels (coarse noise) cost more.
-    static double RampCost(double l, double a, double b, double[][] ramp)
+    static double RampCost(double l, double a, double b, double[][] ramp, double lightWeight = 1)
     {
         double[] c = ramp[^1];
         double cl = c[0], ca = c[1], cb = c[2], noise = 0;
@@ -450,6 +459,9 @@ public static partial class Converter
                 break;
             }
         double d0 = l - cl, d1 = a - ca, d2 = b - cb;
-        return d0 * d0 + d1 * d1 + d2 * d2 + DitherNoiseWeight * noise;
+        return lightWeight * d0 * d0 + d1 * d1 + d2 * d2 + DitherNoiseWeight * noise;
     }
+
+    static double SprCost(double l, double a, double b, double[][] ramp) =>
+        RampCost(l, a, b, ramp, SpriteLightWeight);
 }

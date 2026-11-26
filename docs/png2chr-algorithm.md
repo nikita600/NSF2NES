@@ -47,6 +47,7 @@ Tint sprites are ramps too, allocated per 8x8/8x16 unit; a sprite pixel is
 opaque only where its hue fits better than the block's, so color follows
 object contours instead of the block grid. Units whose edges cut through a
 continuing object are penalized, and such edges fade out with dither.
+Pixels lighter than a sprite ramp's top fade the same way into the background.
 Background palette 0 is fixed to the text grays `$00/$10/$30` (font in color 3,
 white) via `Options.FixedBgPalettes`: blocks may use it, but it is never refit.
 
