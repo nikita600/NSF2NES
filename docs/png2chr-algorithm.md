@@ -33,11 +33,13 @@ shared backdrop, 64 sprites, 8 per scanline.
 
 ## Use in NSF2NES
 
-`ImageIncGenerator.cs` runs it for the 128x128 menu image with 3 background
-palettes and 192 tiles (the font takes palette 0 and 64 tiles), 4 sprite
+`ImageIncGenerator.cs` runs it for the 128x128 menu image with 4 background
+palettes and 192 tiles (the font takes 64 tiles), 4 sprite
 palettes, 16 sprites, backdrop `$0F`, fit `stretch`. With `--image-gray` it adds
 `--grayscale --dither ordered`: `$00/$10/$30` plus the `$0F` backdrop form one
 palette, so only the tile limit costs detail.
+Background palette 0 is fixed to the text grays `$00/$10/$30` (font in color 3,
+white) via `Options.FixedBgPalettes`: blocks may use it, but it is never refit.
 
 ## Block ceiling mode
 

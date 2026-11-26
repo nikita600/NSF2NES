@@ -68,6 +68,8 @@ public static partial class Converter
             if (!bdCandidates.Contains(black)) bdCandidates.Add(black);
         }
 
+        int[][] fixedPals = ResolveFixedPalettes(o.FixedBgPalettes, o.BgPalettes);
+
         var mask = new bool[W * H];
         Array.Fill(mask, true);
 
@@ -79,7 +81,7 @@ public static partial class Converter
         var hist0 = BlockHist(qu, mask, W, bw, bh);
         foreach (int bd in bdCandidates)
         {
-            var (pals, assign, cost) = FitBackground(hist0, bd, o.BgPalettes, cands);
+            var (pals, assign, cost) = FitBackground(hist0, bd, o.BgPalettes, cands, fixedPals);
             if (cost < bestCost) { bestCost = cost; backdrop = bd; bgPals = pals; blkAssign = assign; }
         }
 
@@ -103,7 +105,7 @@ public static partial class Converter
             if (it > 0)
             {
                 var hist = BlockHist(qu, mask, W, bw, bh);
-                (bgPals, blkAssign, _) = FitBackground(hist, backdrop, o.BgPalettes, cands);
+                (bgPals, blkAssign, _) = FitBackground(hist, backdrop, o.BgPalettes, cands, fixedPals);
             }
 
             var palLab = PalLab(bgPals, backdrop);
@@ -574,11 +576,32 @@ public static partial class Converter
         return s;
     }
 
+    // Master-color fixed palettes -> Usable indices, validated against npal.
+    static int[][] ResolveFixedPalettes(int[][]? master, int npal)
+    {
+        if (master == null) return [];
+        if (master.Length > npal)
+            throw new ArgumentException($"{master.Length} fixed background palettes exceed the budget of {npal}");
+        return master.Select(p =>
+        {
+            if (p.Length != 3) throw new ArgumentException("a fixed palette needs exactly 3 colors");
+            return p.Select(c =>
+            {
+                int idx = NesPalette.IndexOfMaster(c);
+                if (idx < 0) throw new ArgumentException($"color ${c:X2} is not allowed (unsafe on hardware)");
+                return idx;
+            }).ToArray();
+        }).ToArray();
+    }
+
+    // Palettes [0, fixedPals.Length) are taken as-is and never refit; blocks
+    // can still be assigned to them like any other palette.
     static (int[][] pals, int[] assign, double cost) FitBackground(
-        double[][] hist, int backdrop, int npal, int[]? cands = null, int iters = 12)
+        double[][] hist, int backdrop, int npal, int[]? cands = null, int[][]? fixedPals = null, int iters = 12)
     {
         int nblocks = hist.Length;
         var palettes = new List<int[]>();
+        int nfixed = fixedPals?.Length ?? 0;
 
         // seeds: blocks with the highest residual error
         var cur = new double[nblocks];
@@ -586,7 +609,14 @@ public static partial class Converter
         for (int i = 0; i < NU; i++) baseCost[i] = D[i][backdrop];
         for (int b = 0; b < nblocks; b++) cur[b] = Dot(hist[b], baseCost);
 
-        for (int p = 0; p < npal; p++)
+        for (int p = 0; p < nfixed; p++)
+        {
+            palettes.Add(fixedPals![p]);
+            var mc = PaletteMinCost(backdrop, fixedPals[p]);
+            for (int b = 0; b < nblocks; b++) cur[b] = Math.Min(cur[b], Dot(hist[b], mc));
+        }
+
+        for (int p = nfixed; p < npal; p++)
         {
             int seed = 0;
             for (int b = 1; b < nblocks; b++) if (cur[b] > cur[seed]) seed = b;
@@ -617,7 +647,7 @@ public static partial class Converter
                 total += best;
             }
 
-            for (int p = 0; p < npal; p++)
+            for (int p = nfixed; p < npal; p++)
             {
                 var sel = new List<int>();
                 for (int b = 0; b < nblocks; b++) if (assign[b] == p) sel.Add(b);

@@ -7,8 +7,9 @@ simply (ascii_code - $20) with no lookup table needed.
 
 Each glyph is 7 rows of 7 chars ('#'=on, '.'=off). Converted to an 8x8 NES
 tile: bits 7-1 of each of the first 7 bytes hold the glyph row (bit 0 is the
-1px gap to the next character), byte 8 is the blank line gap; the second
-bitplane (all zero) gives a 2-color (background/foreground) monochrome glyph.
+1px gap to the next character), byte 8 is the blank line gap. Both bitplanes
+hold the glyph, so "on" pixels are color 3 - white in background palette 0
+($0F/$00/$10/$30, core/ppu.s setup_palette), which the image shares.
 
 Run from anywhere: `python3 gen_font.py`. Edit GLYPHS and re-run to change
 the font; res/font.s is generated output, not meant to be hand-edited.
@@ -79,7 +80,7 @@ PADDED_TILE_COUNT = 64  # round page count for a simple upload loop, see res/fon
 
 
 def glyph_bytes(rows):
-    tile = bytearray(16)  # bitplane 0 (8 bytes) + bitplane 1 (8 bytes, all zero)
+    tile = bytearray(16)  # bitplane 0 (8 bytes) + bitplane 1 (8 bytes, same data -> color 3)
     assert len(rows) <= 7 and all(len(r) == 7 for r in rows), rows
     for i, row in enumerate(rows):
         bits = 0
@@ -87,6 +88,7 @@ def glyph_bytes(rows):
             if ch == '#':
                 bits |= 1 << (7 - j)  # columns land in bits 7-1: 1px gap on the right
         tile[i] = bits
+        tile[8 + i] = bits
     return tile
 
 

@@ -11,6 +11,7 @@ public sealed class Options
     public double DitherStrength = 0.85;
     public int? Backdrop = null;          // master palette index
     public int BgPalettes = 4;
+    public int[][] FixedBgPalettes = null; // master colors (3 each), kept as-is as the first BgPalettes slots
     public int SprPalettes = 4;
     public int MaxSprites = 64;
     public int SpriteHeight = 8;          // 8 | 16

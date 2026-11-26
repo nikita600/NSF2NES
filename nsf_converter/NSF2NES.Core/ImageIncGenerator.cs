@@ -22,9 +22,9 @@ namespace NSF2NES.Core;
 /// wherever the background alone can't hit the target color, exactly like
 /// png2chr's own full-screen conversion (see nsf_converter/NSF2NES.Png2Chr/README.md
 /// "How it works"). Background and sprite palettes live in entirely
-/// separate PPU palette RAM ($3F00-$3F0F vs $3F10-$3F1F), so only the
-/// background side needs to give up a palette to the font (see
-/// ImagePaletteBase) - sprites get the full 4-palette budget.
+/// separate PPU palette RAM ($3F00-$3F0F vs $3F10-$3F1F); the background
+/// side shares its palette 0 with the font (see TextPalette), sprites get
+/// all 4 palettes to themselves.
 ///
 /// Unlike the old 64x64 image, this data does NOT live in core/ppu.s's own
 /// fixed 4KB ROM bank (where it would have to compete with the player's own
@@ -57,13 +57,13 @@ public static class ImageIncGenerator
     public const int FontTileCount = 64;
 
     /// <summary>
-    /// Background palette 0 stays the font's black/white (core/ppu.s
-    /// setup_palette) - the image's background layer gets its own palettes
-    /// starting at 1, up to the hardware's max of 3 (palettes 1-3). The
-    /// sprite layer has no such reservation (see the type doc comment).
+    /// Background palette 0 is the text palette (core/ppu.s setup_palette):
+    /// the four NES grays, font drawn in color 3 (white). The image may use it
+    /// too, as a fixed palette png2chr can assign blocks to but never refits;
+    /// palettes 1-3 are fitted freely. Order must match setup_palette.
     /// </summary>
-    public const int ImagePaletteBase = 1;
-    public const int ImageBgPalettes = 4 - ImagePaletteBase;
+    public static readonly int[] TextPalette = [0x00, 0x10, 0x30];
+    public const int ImageBgPalettes = 4;
     public const int ImageSprPalettes = 4;
 
     /// <summary>
@@ -107,6 +107,7 @@ public static class ImageIncGenerator
         TilesH = ImageTilesH,
         Fit = "stretch",
         BgPalettes = ImageBgPalettes,
+        FixedBgPalettes = [TextPalette],
         SprPalettes = ImageSprPalettes,
         MaxSprites = ImageMaxSprites,
         BgTileLimit = ImageBgTileLimit,
@@ -172,9 +173,8 @@ public static class ImageIncGenerator
 
     /// <summary>
     /// One raw palette value (0-3, not bit-packed) per 16x16px block (2x2
-    /// tiles) - the finest granularity NES attribute hardware supports -
-    /// offset by ImagePaletteBase so the image never picks background
-    /// palette 0 (reserved for text). Emitted row-major (block (0,0), (0,1),
+    /// tiles) - the finest granularity NES attribute hardware supports.
+    /// Palette 0 is the fixed text palette (TextPalette). Emitted row-major (block (0,0), (0,1),
     /// ..., (0,7), (1,0), ...) across the image's 8x8 grid of blocks
     /// (BlockW/BlockH, always 8 for a 16x16-tile image).
     ///
@@ -200,7 +200,7 @@ public static class ImageIncGenerator
             for (int bx = 0; bx < result.BlockW; bx++)
             {
                 int pal = result.BlkAssign[by * result.BlockW + bx];
-                attr[by * result.BlockW + bx] = (byte)(ImagePaletteBase + pal);
+                attr[by * result.BlockW + bx] = (byte)pal;
             }
         }
         return attr;
@@ -208,7 +208,8 @@ public static class ImageIncGenerator
 
     /// <summary>
     /// 11-byte burst for upload_image (ppu.s) to write starting at $3F05,
-    /// covering PPU background palettes 1-3 (3 colors each) in one
+    /// covering PPU background palettes 1-3 (3 colors each; palette 0 is the
+    /// fixed TextPalette, already written by setup_palette) in one
     /// contiguous PPUDATA loop - the byte at each palette's own $3Fx0 slot is
     /// a color-0 mirror of the universal backdrop ($3F00, see setup_palette)
     /// that hardware never reads for rendering, so the 2 filler bytes this
@@ -218,9 +219,9 @@ public static class ImageIncGenerator
     {
         var pal = new byte[11];
         int w = 0;
-        for (int p = 0; p < result.BgPals.Length; p++)
+        for (int p = 1; p < result.BgPals.Length; p++)
         {
-            if (p > 0)
+            if (p > 1)
             {
                 pal[w++] = 0;
             }
@@ -235,7 +236,7 @@ public static class ImageIncGenerator
     /// <summary>
     /// 15-byte burst for upload_image to write starting at $3F11, covering
     /// all four sprite palettes (unlike the background side, sprites don't
-    /// give up palette 0 to anything - $3F10-$3F1F is entirely separate PPU
+    /// share palette 0 with anything - $3F10-$3F1F is entirely separate PPU
     /// palette RAM from the background's $3F00-$3F0F). Same mirror-skipping
     /// shape as BuildBgPalette, just one palette wider.
     /// </summary>

@@ -345,8 +345,8 @@ page_loop:
 ;    the upload loop can page like upload_font instead of tracking a partial
 ;    final page.
 ;  - Background palette: image_pal, an 11-byte burst from $3F05 covering
-;    background palettes 1-3 (palette 0 stays the font's black/white,
-;    setup_palette) - see NSF2NES.Core/ImageIncGenerator.cs (BuildBgPalette)
+;    background palettes 1-3 (palette 0 is the fixed gray text palette,
+;    setup_palette, which the image can also use) - see NSF2NES.Core/ImageIncGenerator.cs (BuildBgPalette)
 ;    for why 11 bytes of real data land correctly despite the $3Fx0 mirror
 ;    bytes in between.
 ;  - Nametable + attributes: image_nt (16x16 tiles) and image_attr (the 4x4
@@ -357,7 +357,7 @@ page_loop:
 ;    used any (IMAGE_SPR_CHR_PAGES, can be 0 even with a valid image).
 ;  - Sprite palette: image_spr_pal, the same burst trick as the background
 ;    palette but 15 bytes from $3F11 (see ImageIncGenerator.cs,
-;    BuildSprPalette) - sprites don't give up a palette to the font, so all 4
+;    BuildSprPalette) - sprites don't share a palette with the font, so all 4
 ;    are available.
 ;  - OAM: image_oam, always the full 256 bytes (BuildOam) - see the OAM
 ;    upload below for why this one is unconditional within this branch.
@@ -608,7 +608,7 @@ spr_chr_page_loop:
 .endif
 
     ; Sprite palettes $3F10-$3F1F: unlike the background side, sprites don't
-    ; give up palette 0 to the font - see ImageIncGenerator.cs
+    ; share palette 0 with the font - see ImageIncGenerator.cs
     ; (BuildSprPalette) for why the burst starts at $3F11 and is 15 bytes.
     lda #$3F
     ldx #$11
@@ -646,9 +646,10 @@ oam_loop:
     rts
 .endif
 
-; Background palette 0: entry 0 (universal background) black, entry 1
-; (the font's "on" pixels) white. Entries 2-3 and all other palettes are
-; unused - the font is monochrome and nothing else is drawn.
+; Background palette 0: the four NES grays (black backdrop, dark gray,
+; light gray, white). The font draws in color 3 (white, see
+; scripts/gen_font.py); the --image PNG may use this palette as a fixed one
+; (ImageIncGenerator.cs TextPalette - must match these entries).
 .proc setup_palette
     lda #$3F
     ldx #$00
@@ -656,9 +657,9 @@ oam_loop:
 
     lda #$0F
     sta PPUDATA
-    lda #$30
+    lda #$00
     sta PPUDATA
-    lda #$30
+    lda #$10
     sta PPUDATA
     lda #$30
     sta PPUDATA
