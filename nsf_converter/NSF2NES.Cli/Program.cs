@@ -211,7 +211,8 @@ static bool ConvertOne(string inputPath, string outputPath, string repoRoot, str
         switch (mapper)
         {
             case TargetMapper.Mapper31Nsf:
-                Mapper31RomBuilder.Build(repoRoot, header, Path.GetFullPath(inputPath), outputPath, imagePath, imageSettings);
+                var capture = Mapper31RomBuilder.Build(repoRoot, header, Path.GetFullPath(inputPath), outputPath, imagePath, imageSettings);
+                Console.WriteLine(capture.Summary);
                 break;
             case TargetMapper.Mapper69Sunsoft5B:
                 if (imagePath is not null)

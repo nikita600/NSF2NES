@@ -451,8 +451,9 @@ public partial class MainWindow : Window
             switch (mapper)
             {
                 case TargetMapper.Mapper31Nsf:
-                    Mapper31RomBuilder.Build(
+                    var capture = Mapper31RomBuilder.Build(
                         repoRoot, header, Path.GetFullPath(inputPath), outputPath, imagePath, imageSettings, songInfo.Align);
+                    Log(capture.Summary);
                     break;
                 case TargetMapper.Mapper69Sunsoft5B:
                     if (imagePath is not null)

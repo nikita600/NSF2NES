@@ -1,3 +1,5 @@
+using NSF2NES.Core.ApuCapture;
+
 namespace NSF2NES.Core;
 
 /// <summary>
@@ -15,7 +17,8 @@ public static class Mapper31RomBuilder
     /// </param>
     /// <param name="imageSettings">How the image is converted; null = color, no dither.</param>
     /// <param name="textAlign">Alignment of the song name/artist/copyright lines (see <see cref="SongText"/>).</param>
-    public static void Build(
+    /// <returns>The APU capture plan used for this ROM (see <see cref="ApuCapturePlan.Summary"/>).</returns>
+    public static ApuCapturePlan Build(
         string repoRoot, NsfHeader header, string nsfAbsolutePath, string outputPath, string? imagePath = null,
         ImageSettings? imageSettings = null, TextAlign textAlign = TextAlign.Left)
     {
@@ -23,11 +26,16 @@ public static class Mapper31RomBuilder
         long nsfDataLength = new FileInfo(nsfAbsolutePath).Length - NsfHeader.HeaderSize;
         bool hasImage = imagePath is not null;
 
-        string songInc = SongIncGenerator.Generate(header, nsfAbsolutePath, nsfDataLength, hasImage, textAlign);
+        ApuCapturePlan capture = PlanApuCapture(header, nsfAbsolutePath);
+        string dataPath = Path.Combine(nesPlayerDir, "core", "nsf_data.bin");
+        File.WriteAllBytes(dataPath, capture.Data);
+
+        string songInc = SongIncGenerator.Generate(
+            header, nsfAbsolutePath, nsfDataLength, hasImage, textAlign, (capture, dataPath));
         File.WriteAllText(Path.Combine(nesPlayerDir, "core", "song.inc"), songInc);
 
         int pad = SongIncGenerator.PadLength(header.LoadAddress);
-        string cfg = Mapper31CfgGenerator.Generate(pad, nsfDataLength, hasImage);
+        string cfg = Mapper31CfgGenerator.Generate(pad, nsfDataLength, hasImage, capture);
         File.WriteAllText(Path.Combine(nesPlayerDir, "mappers", "mapper31.cfg"), cfg);
 
         ImageIncGenerator.Sources image = ImageIncGenerator.Generate(imagePath, imageSettings);
@@ -58,5 +66,34 @@ public static class Mapper31RomBuilder
             nesPlayerDir);
 
         File.Copy(Path.Combine(nesPlayerDir, "nes_player.nes"), outputPath, overwrite: true);
+        return capture;
+    }
+
+    /// <summary>
+    /// Traces the NSF and patches its APU stores, then re-traces the patched
+    /// data and falls back to the untouched NSF if the APU would hear anything
+    /// different.
+    /// </summary>
+    private static ApuCapturePlan PlanApuCapture(NsfHeader header, string nsfAbsolutePath)
+    {
+        const int verifyFrames = 60 * 60;
+
+        byte[] data = File.ReadAllBytes(nsfAbsolutePath)[NsfHeader.HeaderSize..];
+        ApuCapturePlan plan = ApuWritePatcher.Plan(header, data);
+        if (ApuWritePatcher.Verify(header, data, plan, verifyFrames) is { } mismatch)
+        {
+            return new ApuCapturePlan
+            {
+                Data = data,
+                Enabled = false,
+                ShimRamStart = 0,
+                Shims = [],
+                PatchedSites = 0,
+                UnpatchedSites = 0,
+                Notes = [$"patched code failed verification ({mismatch})"],
+            };
+        }
+
+        return plan;
     }
 }

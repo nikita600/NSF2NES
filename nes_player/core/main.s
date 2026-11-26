@@ -139,6 +139,14 @@ TRACK_TEXT_WIDTH = 6 + TRACK_DIGITS + 1 + TRACK_DIGITS ; "TRACK " + cur + "/" + 
 TRACK_COL = 16 - (TRACK_TEXT_WIDTH / 2)                ; 16 = 32-tile screen width / 2
 .exportzp TRACK_COL
 
+; Shadow copy of the write-only APU registers $4000-$401F, kept current by
+; the NSF's own (patched) stores through the APUSHIM shims and by apu.s's
+; own $4015 writes - see NSF2NES.Core/ApuCapture/ApuWritePatcher.cs. Must
+; match ApuWritePatcher.ShadowAddress; the generated .cfg ends RAMCODE's
+; area right below it. Only meaningful when NSF_APU_CAPTURE = 1.
+APU_SHADOW = $02E0
+.export APU_SHADOW
+
 .segment "HEADER"
     .byte "NES", $1A       ; iNES magic
     .byte NSF_PRG_ROM_UNITS ; PRG-ROM size in 16KB units, sized per NSF at
@@ -281,6 +289,7 @@ clear_ram:
     bne clear_ram
 
     jsr copy_ramcode
+    jsr copy_apushim
     jsr mapper31_init
 
     jsr init_apu
@@ -487,6 +496,44 @@ loop:
     bne loop
     rts
 .endproc
+
+; Copies the APU store shims (APUSHIM, generated into song.inc) from the
+; driver bank to the RAM block the converter reserved for them. Uses
+; str_ptr/nt as scratch pointers - nothing else is using them this early in
+; boot. Not a .proc so the .if can see NSF_APU_CAPTURE (see call_nsf_play).
+copy_apushim:
+.if NSF_APU_CAPTURE
+.import __APUSHIM_LOAD__, __APUSHIM_RUN__, __APUSHIM_SIZE__
+    lda #<__APUSHIM_LOAD__
+    sta str_ptr_lo
+    lda #>__APUSHIM_LOAD__
+    sta str_ptr_hi
+    lda #<__APUSHIM_RUN__
+    sta nt_lo
+    lda #>__APUSHIM_RUN__
+    sta nt_hi
+    ldy #0
+    ldx #>__APUSHIM_SIZE__
+    beq @tail
+@page:
+    lda (str_ptr_lo),y
+    sta (nt_lo),y
+    iny
+    bne @page
+    inc str_ptr_hi
+    inc nt_hi
+    dex
+    bne @page
+@tail:
+    cpy #<__APUSHIM_SIZE__
+    beq @done
+    lda (str_ptr_lo),y
+    sta (nt_lo),y
+    iny
+    bne @tail
+@done:
+.endif
+    rts
 
 .proc irq_handler
     rti

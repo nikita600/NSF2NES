@@ -2,12 +2,18 @@
 ; (main.s).
 
 .export init_apu, apu_mute, apu_unmute
+.import APU_SHADOW
+
+; The player's own $4015 writes also go to the APU shadow (main.s), so it
+; reflects channels muted by Start, not just what the song last wrote.
+APU_SHADOW_STATUS = APU_SHADOW + $15
 
 .segment "CODE"
 
 .proc init_apu
     lda #$0F
     sta $4015                ; enable pulse 1/2, triangle, noise
+    sta APU_SHADOW_STATUS
     lda #$40
     sta $4017                ; disable APU frame IRQ
     rts
@@ -22,6 +28,7 @@
 .proc apu_mute
     lda #$00
     sta $4015
+    sta APU_SHADOW_STATUS
     rts
 .endproc
 
@@ -32,5 +39,6 @@
 .proc apu_unmute
     lda #$0F
     sta $4015
+    sta APU_SHADOW_STATUS
     rts
 .endproc

@@ -1,4 +1,5 @@
 using System.Text;
+using NSF2NES.Core.ApuCapture;
 
 namespace NSF2NES.Core;
 
@@ -120,8 +121,10 @@ public static class Mapper31CfgGenerator
     /// <param name="pad">Load-address padding - see <see cref="SongIncGenerator.PadLength"/>.</param>
     /// <param name="nsfDataLength">Length of the NSF file's data past its 128-byte header.</param>
     /// <param name="hasImage">See <see cref="BankLayout.Compute"/> - must match the value passed to <see cref="SongIncGenerator.Generate"/> for the same build, so both agree on TotalBanks/bank indices.</param>
-    public static string Generate(int pad, long nsfDataLength, bool hasImage)
+    /// <param name="apuCapture">When enabled, adds the APURAM area and APUSHIM segment for its shims.</param>
+    public static string Generate(int pad, long nsfDataLength, bool hasImage, ApuCapturePlan? apuCapture = null)
     {
+        bool capture = apuCapture is { Enabled: true };
         BankLayout layout = BankLayout.Compute(pad, nsfDataLength, hasImage);
         int reservedBanks = BankLayout.ReservedBanks(hasImage);
         int prgDataSize = (layout.TotalBanks - reservedBanks) * BankLayout.BankSize;
@@ -160,6 +163,13 @@ public static class Mapper31CfgGenerator
         sb.AppendLine("# the one piece of our own code that must still be reachable via JSR/RTS at the");
         sb.AppendLine("# moment slot 7 is switched away to the NSF's own bank for an Init/Play call -");
         sb.AppendLine("# see core/main.s and README.md \"Mapper 31: driver code must live at $F000\".");
+        sb.AppendLine("# RAM ends at $02E0: $02E0-$02FF is the APU register shadow (core/main.s).");
+        if (capture)
+        {
+            sb.AppendLine("# APURAM holds APUSHIM: the APU store shims the patched NSF code JSRs to,");
+            sb.AppendLine("# placed in RAM the song never touched during the build-time trace - see");
+            sb.AppendLine("# NSF2NES.Core/ApuCapture/ApuWritePatcher.cs.");
+        }
         sb.AppendLine("#");
         sb.AppendLine($"# NSF data needs {layout.DataBanks} bank(s); the physical ROM is " +
             $"{layout.TotalBanks} bank(s) ({layout.PrgRomUnits} x 16KB) after rounding up to a");
@@ -173,7 +183,11 @@ public static class Mapper31CfgGenerator
         sb.AppendLine();
         sb.AppendLine("MEMORY {");
         sb.AppendLine("    ZP:     start = $0000, size = $0100, type = rw, file = \"\";");
-        sb.AppendLine("    RAM:    start = $0200, size = $0100, type = rw, file = \"\";");
+        sb.AppendLine("    RAM:    start = $0200, size = $00E0, type = rw, file = \"\";");
+        if (capture)
+        {
+            sb.AppendLine($"    APURAM: start = ${apuCapture!.ShimRamStart:X4}, size = ${apuCapture.ShimRamSize:X4}, type = rw, file = \"\";");
+        }
         sb.AppendLine("    HEADER: start = $0000, size = $0010, file = %O, fill = yes;");
         sb.AppendLine($"    PRG:    start = $8000, size = ${prgDataSize:X}, file = %O, fill = yes;");
         if (hasImage)
@@ -195,6 +209,10 @@ public static class Mapper31CfgGenerator
         }
         sb.AppendLine("    CODE:     load = LAST, start = $F000,    type = ro;");
         sb.AppendLine("    RAMCODE:  load = LAST, run = RAM,        type = rw, define = yes;");
+        if (capture)
+        {
+            sb.AppendLine("    APUSHIM:  load = LAST, run = APURAM,     type = rw, define = yes;");
+        }
         sb.AppendLine("    VECTORS:  load = LAST, start = $FFFA,    type = ro;");
         sb.AppendLine("}");
 

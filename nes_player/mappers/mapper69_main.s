@@ -57,6 +57,12 @@
 .export song_name_str, artist_str, copyright_str
 .exportzp SONG_NAME_COL, ARTIST_COL, COPYRIGHT_COL
 
+; No APU capture on this target yet, and songs here may use all of $0200-$07FF.
+; Pointing apu.s's shadow at the APU itself turns its shadow writes into a
+; harmless repeat of the same $4015 write.
+APU_SHADOW = $4000
+.export APU_SHADOW
+
 PLAYER_STOPPED = 0
 PLAYER_PLAYING = 1
 .exportzp PLAYER_STOPPED, PLAYER_PLAYING

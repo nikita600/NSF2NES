@@ -1,4 +1,5 @@
 using System.Text;
+using NSF2NES.Core.ApuCapture;
 
 namespace NSF2NES.Core;
 
@@ -25,8 +26,17 @@ public static class SongIncGenerator
     /// </param>
     /// <param name="nsfDataLength">Length of the NSF file's data past its 128-byte header.</param>
     /// <param name="hasImage">See <see cref="Mapper31CfgGenerator.BankLayout.Compute"/> - must match the value passed to <see cref="Mapper31CfgGenerator.Generate"/> for the same build.</param>
-    public static string Generate(NsfHeader header, string nsfAbsolutePath, long nsfDataLength, bool hasImage, TextAlign textAlign = TextAlign.Left)
+    /// <param name="apuCapture">
+    /// Enabled APU capture plan plus the headerless file holding its patched
+    /// data; that file is embedded instead of the NSF, and the shims are
+    /// emitted into segment APUSHIM. Null (or a disabled plan) embeds the NSF
+    /// unchanged and sets NSF_APU_CAPTURE = 0.
+    /// </param>
+    public static string Generate(
+        NsfHeader header, string nsfAbsolutePath, long nsfDataLength, bool hasImage, TextAlign textAlign = TextAlign.Left,
+        (ApuCapturePlan Plan, string DataPath)? apuCapture = null)
     {
+        bool capture = apuCapture is { Plan.Enabled: true };
         int pad = PadLength(header.LoadAddress);
         var layout = Mapper31CfgGenerator.BankLayout.Compute(pad, nsfDataLength, hasImage);
         byte driverPageIndex = checked((byte)layout.DriverBankIndex);
@@ -91,6 +101,7 @@ public static class SongIncGenerator
         sb.AppendLine($"NSF_PLAY_NEEDS_REG7_SWAP = {(playEntersDriverSlot ? 1 : 0)}");
         sb.AppendLine($"NSF_IMAGE_BANK    = {imageBankIndex}");
         sb.AppendLine($"NSF_IMAGE_SPR_BANK = {imageSprBankIndex}");
+        sb.AppendLine($"NSF_APU_CAPTURE   = {(capture ? 1 : 0)}");
         SongText.AppendColumns(sb, header, textAlign);
         sb.AppendLine();
         sb.AppendLine(".segment \"CODE\"");
@@ -102,7 +113,16 @@ public static class SongIncGenerator
         sb.AppendLine();
         sb.AppendLine(".segment \"NSFDATA\"");
         sb.AppendLine($"    .res {pad}, 0 ; load-address padding, see PadLength");
-        sb.AppendLine($"    .incbin \"{incbinPath}\", $80");
+        if (capture)
+        {
+            sb.AppendLine($"    .incbin \"{apuCapture!.Value.DataPath.Replace('\\', '/')}\" ; NSF data with APU stores patched");
+            sb.AppendLine();
+            sb.Append(ApuWritePatcher.GenerateShimSource(apuCapture.Value.Plan));
+        }
+        else
+        {
+            sb.AppendLine($"    .incbin \"{incbinPath}\", $80");
+        }
 
         return sb.ToString();
     }
