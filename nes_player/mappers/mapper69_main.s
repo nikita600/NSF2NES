@@ -143,8 +143,8 @@ NSF_IMAGE_BANK = 0
 ; NSF_PLAY_ADDR calls (current_song/track_changed for the next button press's
 ; baseline; player_state/timer_* for nmi_handler's own logic next frame), and
 ; zero page turned out not to be safe for that. Confirmed directly against
-; Gimmick! (Mesen debugger, write breakpoint on $00E0, the address these used
-; to live at): NSF_INIT_ADDR and NSF_PLAY_ADDR both write there repeatedly,
+; a real 5B NSF (Mesen debugger, write breakpoint on $00E0, the address
+; these used to live at): NSF_INIT_ADDR and NSF_PLAY_ADDR both write there repeatedly,
 ; from many different code locations, as part of the engine's own unrelated
 ; internal state (very likely a zero-page pointer pair of its own, given the
 ; address and how pervasively it's touched) - not something restoring our own
@@ -321,8 +321,8 @@ timer_tick_done:
 ; for why.
 ;
 ; Saves/restores current_song on the CPU hardware stack around the call -
-; confirmed directly against Gimmick! (Mesen debugger, write breakpoint on
-; $00E0): NSF_INIT_ADDR writes to that exact zero-page byte 4 bytes into its
+; confirmed directly against a real 5B NSF (Mesen debugger, write
+; breakpoint on $00E0): NSF_INIT_ADDR writes to that exact zero-page byte 4 bytes into its
 ; own code ($9F34, for NSF_INIT_ADDR = $9F30), as part of its own unrelated
 ; internal setup, with no way for us to know or avoid it - no fixed zero-page
 ; address is actually safe from a foreign engine's own scratch usage (see
@@ -348,8 +348,8 @@ timer_tick_done:
 
 ; Calls NSF_PLAY_ADDR (no arguments, per the NSF spec's Play calling
 ; convention). Same "runs safely from ROM" reasoning as call_nsf_init above,
-; and the same current_song save/restore - Play shares Gimmick!'s own
-; zero-page scratch usage with Init (both are the same ripped engine), and
+; and the same current_song save/restore - Play shares the ripped engine's
+; own zero-page scratch usage with Init (both are the same ripped engine), and
 ; Play runs every single frame (nmi_handler), so leaving this out here would
 ; still corrupt current_song between track switches even with call_nsf_init
 ; fixed above.

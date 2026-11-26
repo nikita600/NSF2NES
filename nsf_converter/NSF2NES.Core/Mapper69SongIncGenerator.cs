@@ -11,8 +11,8 @@ namespace NSF2NES.Core;
 ///
 /// Embeds the *entire* (padded) NSF data blob, like Mapper 31 does - not
 /// just the six pages the header's Init-time table happens to reference.
-/// Real Sunsoft 5B games (Gimmick! confirmed this directly: identical audio
-/// regardless of which of its 106 tracks was selected, until this changed)
+/// Real Sunsoft 5B games (confirmed directly: identical audio regardless
+/// of which track was selected, until this changed)
 /// have their sound engine dynamically rewrite the FME-7 bank-select
 /// registers *during* Init/Play to reach each track's own data table -
 /// exactly the same real hardware registers this target's

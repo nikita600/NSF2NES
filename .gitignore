@@ -71,7 +71,6 @@ $RECYCLE.BIN/
 
 # NFS temporary files
 .nfs*
-NSF/*
 
 ### cc65 / ca65 / ld65
 *.o
@@ -82,6 +81,11 @@ NSF/*
 ### Generated ROMs
 *.nes
 nsf_converter/.idea/*
+
+### Third-party music and local test data (never commit)
+*.[Nn][Ss][Ff]
+*.[Nn][Ss][Ff][Ee]
+/[Nn][Ss][Ff]/
 
 ### Vendored cc65 toolchain (project-local install, see README.md)
 /cc65/

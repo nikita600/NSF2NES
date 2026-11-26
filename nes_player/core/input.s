@@ -24,7 +24,7 @@ BTN_RIGHT  = $01
 ; Plain .import, not .importzp, for these: current_song and the rest of the
 ; player's own persistent state (surviving across NSF_INIT_ADDR/NSF_PLAY_ADDR
 ; calls, unlike e.g. controller_read_a below) live in general RAM on the
-; Mapper 69 target, not zero page - confirmed directly against Gimmick! that
+; Mapper 69 target, not zero page - confirmed on a real 5B NSF that
 ; no zero-page address is actually safe to share with a foreign engine's own
 ; scratch/pointer usage (mappers/mapper69_main.s's own header comment has the
 ; full story). .importzp would force zero-page opcodes ca65 can't legally use

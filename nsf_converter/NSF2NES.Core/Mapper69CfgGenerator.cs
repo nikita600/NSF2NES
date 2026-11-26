@@ -102,7 +102,7 @@ public static class Mapper69CfgGenerator
         sb.AppendLine("    # General RAM, not zero page: current_song and the rest of the player's own");
         sb.AppendLine("    # persistent state (mappers/mapper69_main.s) - must survive across");
         sb.AppendLine("    # NSF_INIT_ADDR/NSF_PLAY_ADDR calls, and zero page turned out not to be safe");
-        sb.AppendLine("    # for that (confirmed directly against Gimmick! - see mapper69_main.s's own");
+        sb.AppendLine("    # for that (confirmed on a real 5B NSF - see mapper69_main.s's own");
         sb.AppendLine("    # header comment on the BSS segment for the full story).");
         sb.AppendLine("    RAM:    start = $0200, size = $0010, type = rw, file = \"\";");
         sb.AppendLine("    HEADER: start = $0000, size = $0010, file = %O, fill = yes;");

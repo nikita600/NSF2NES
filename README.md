@@ -10,10 +10,10 @@ in `nes_player/`.
 ## Usage
 
 ```
-nsf2nes "Mega Man 3.nsf" [more.nsf ...]      # output next to input (drag-and-drop works)
-nsf2nes "Mega Man 3.nsf" -o output.nes
+nsf2nes "song.nsf" [more.nsf ...]      # output next to input (drag-and-drop works)
+nsf2nes "song.nsf" -o output.nes
 nsf2nes <input folder> <output folder>
-nsf2nes "Mega Man 3.nsf" --image logo.png    # optional 128x128 menu artwork
+nsf2nes "song.nsf" --image logo.png    # optional 128x128 menu artwork
 ```
 
 From source: `dotnet run --project nsf_converter/NSF2NES.Cli -- <args>`.
@@ -49,7 +49,7 @@ gitignored. Design details live in code comments.
 
 ## Known limitations
 
-- Track switching on *Monster in my Pocket* is still unreliable.
+- Track switching is still unreliable on some NSFs.
 - Mapper 31: a song that rewrites bank register 7 during Play won't work (the player lives there).
 - Mapper 69: NSFs with Init/Play in `$E000-$FFFF` are rejected.
 - Expansion-chip ROMs on real hardware need a cart with that chip (EverDrive, PowerPak).
@@ -60,3 +60,8 @@ gitignored. Design details live in code comments.
 - On-screen track list.
 - Remaining expansion-chip mappers, dynamic bankswitch on them.
 - NSFe metadata, audio visualizer.
+
+## License
+
+[MIT](LICENSE). Music from NSF files, including music embedded in generated ROMs,
+belongs to its respective owners.

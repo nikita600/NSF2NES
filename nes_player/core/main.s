@@ -25,7 +25,7 @@
 ; switch while a button was held. See README.md "How it works".
 ;
 ; NSF_INIT_ADDR/NSF_PLAY_ADDR may themselves live inside $F000-$FFFF
-; (verified against a real NSF that does, *Monster in my Pocket*), the same
+; (verified against a real NSF that does), the same
 ; CPU slot our own code and vector table occupy - calling them means
 ; temporarily bankswitching that slot away from our own driver bank to the
 ; song's own page (see call_nsf_init/call_nsf_play below and README.md

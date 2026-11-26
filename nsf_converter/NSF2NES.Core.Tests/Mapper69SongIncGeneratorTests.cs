@@ -63,7 +63,7 @@ public class Mapper69SongIncGeneratorTests
     [Fact]
     public void Generate_EmbedsTheWholeNsfDataBlobNotJustTheInitTimePages()
     {
-        // Real Sunsoft 5B engines (confirmed against Gimmick!) dynamically
+        // Real Sunsoft 5B engines (confirmed on a real NSF) dynamically
         // rewrite the FME-7 bank registers themselves during Init/Play to
         // reach each track's own data table, so every byte of the NSF's data
         // - not just the six pages the Init-time table references - must be
@@ -78,7 +78,7 @@ public class Mapper69SongIncGeneratorTests
     [Fact]
     public void Generate_ComputesFme7BankNumbersAsPageDividedByTwo()
     {
-        byte[] table = [0, 1, 2, 3, 0xC, 0xD, 6, 7]; // Gimmick!'s real table
+        byte[] table = [0, 1, 2, 3, 0xC, 0xD, 6, 7]; // a real NSF's table
         NsfHeader header = MakeHeader(bankswitchInit: table);
         string inc = Mapper69SongIncGenerator.Generate(header, "song.nsf", nsfDataLength: 40000);
 
