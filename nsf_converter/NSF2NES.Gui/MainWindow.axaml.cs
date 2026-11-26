@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
@@ -17,57 +16,85 @@ namespace NSF2NES.Gui;
 
 public partial class MainWindow : Window
 {
-    private readonly ObservableCollection<string> _files = [];
+    private readonly string? _repoRoot;
+    private readonly PlayerScreen? _playerScreen;
+    private readonly DispatcherTimer _imageDebounce = new() { Interval = TimeSpan.FromMilliseconds(250) };
+
+    private NsfHeader? _header;
+    private TargetMapper? _mapper;
+    private Png2Chr.ConvertResult? _imageResult;
+    private StageImages? _stages;
+    private int _imageVersion;
+    private string? _autoOutputPath;
     private bool _isConverting;
-    private PreviewImages? _previewImages;
-    private PreviewImages? _ceilingImages;
 
     public MainWindow()
     {
         InitializeComponent();
 
-        FilesList.ItemsSource = _files;
+        try
+        {
+            _repoRoot = RepoLayout.FindRoot(AppContext.BaseDirectory);
+            _playerScreen = PlayerScreen.Load(_repoRoot);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException)
+        {
+            Log(ex.Message);
+        }
 
-        AddFilesButton.Click += OnAddFilesClick;
-        RemoveFilesButton.Click += OnRemoveFilesClick;
-        ClearFilesButton.Click += (_, _) => _files.Clear();
-        BrowseOutputButton.Click += OnBrowseOutputClick;
+        BrowseNsfButton.Click += OnBrowseNsfClick;
+        BrowseNesButton.Click += OnBrowseNesClick;
         BrowseImageButton.Click += OnBrowseImageClick;
+        ClearImageButton.Click += (_, _) => ImagePathBox.Text = "";
         ConvertButton.Click += OnConvertClick;
-        BrowsePreviewImageButton.Click += OnBrowsePreviewImageClick;
-        RefreshPreviewButton.Click += OnRefreshPreviewClick;
-        PreviewStageList.SelectionChanged += (_, _) => UpdatePreviewImageControl();
-        PreviewStageList.SelectedIndex = 3;
-        BrowseCeilingImageButton.Click += OnBrowseCeilingImageClick;
-        RefreshCeilingButton.Click += OnRefreshCeilingClick;
-        CeilingStageList.SelectionChanged += (_, _) => UpdateCeilingImageControl();
-        CeilingStageList.SelectedIndex = 3;
-        WireImageSettings(ImageModeBox, ImageDitherBox, ImageStrengthSlider, ImageStrengthText);
-        WireImageSettings(PreviewModeBox, PreviewDitherBox, PreviewStrengthSlider, PreviewStrengthText);
+
+        NsfPathBox.TextChanged += (_, _) => OnNsfPathChanged();
+        ImagePathBox.TextChanged += (_, _) => ScheduleImageRender();
+        ImageModeBox.SelectionChanged += (_, _) => ScheduleImageRender();
+        ImageDitherBox.SelectionChanged += (_, _) => ScheduleImageRender();
+        ImageStrengthSlider.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == Slider.ValueProperty)
+            {
+                ScheduleImageRender();
+            }
+        };
+        WireImageSettings();
+
+        StageList.SelectionChanged += (_, _) => UpdateStageImage();
+        StageList.SelectedIndex = 3;
+
+        _imageDebounce.Tick += async (_, _) =>
+        {
+            _imageDebounce.Stop();
+            await RenderImageAsync();
+        };
 
         AddHandler(DragDrop.DropEvent, OnDrop);
+
+        OnNsfPathChanged();
+        ShowImageResult(null, "No image selected.");
     }
 
-    // Same control set on the Convert and Image preview tabs. Mode tags: 0 = color,
-    // -1 = grayscale, 1-3 = tint hues. Leaving color switches "None" to ordered
-    // dither, which a 4-level ramp needs for mid-tones.
-    private static void WireImageSettings(ComboBox mode, ComboBox dither, Slider strength, TextBlock strengthText)
+    // Mode tags: 0 = color, -1 = grayscale, 1-3 = tint hues. Leaving color
+    // switches "None" to ordered dither, which a 4-level ramp needs for mid-tones.
+    private void WireImageSettings()
     {
         void Sync()
         {
-            strength.IsEnabled = dither.SelectedIndex > 0;
-            strengthText.Text = strength.Value.ToString("0.00");
+            ImageStrengthSlider.IsEnabled = ImageDitherBox.SelectedIndex > 0;
+            ImageStrengthText.Text = ImageStrengthSlider.Value.ToString("0.00");
         }
 
-        mode.SelectionChanged += (_, _) =>
+        ImageModeBox.SelectionChanged += (_, _) =>
         {
-            if (ModeTag(mode) != 0 && dither.SelectedIndex == 0)
+            if (ModeTag() != 0 && ImageDitherBox.SelectedIndex == 0)
             {
-                dither.SelectedIndex = 2;
+                ImageDitherBox.SelectedIndex = 2;
             }
         };
-        dither.SelectionChanged += (_, _) => Sync();
-        strength.PropertyChanged += (_, e) =>
+        ImageDitherBox.SelectionChanged += (_, _) => Sync();
+        ImageStrengthSlider.PropertyChanged += (_, e) =>
         {
             if (e.Property == Slider.ValueProperty)
             {
@@ -77,45 +104,52 @@ public partial class MainWindow : Window
         Sync();
     }
 
-    private static int ModeTag(ComboBox mode) => int.Parse((mode.SelectedItem as ComboBoxItem)?.Tag as string ?? "0");
+    private int ModeTag() => int.Parse((ImageModeBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "0");
 
-    private static ImageSettings ReadImageSettings(ComboBox mode, ComboBox dither, Slider strength) => new(
-        Grayscale: ModeTag(mode) < 0,
-        Dither: (dither.SelectedItem as ComboBoxItem)?.Tag as string ?? "none",
-        DitherStrength: Math.Round(strength.Value, 2),
-        TintHues: Math.Max(0, ModeTag(mode)));
+    private ImageSettings ReadImageSettings() => new(
+        Grayscale: ModeTag() < 0,
+        Dither: (ImageDitherBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "none",
+        DitherStrength: Math.Round(ImageStrengthSlider.Value, 2),
+        TintHues: Math.Max(0, ModeTag()));
 
-    private async void OnAddFilesClick(object? sender, RoutedEventArgs e)
+    private static string? NonEmpty(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+
+    // ---------------------------------------------------------------- pickers
+
+    private async void OnBrowseNsfClick(object? sender, RoutedEventArgs e)
     {
         IReadOnlyList<IStorageFile> picked = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Select NSF files",
-            AllowMultiple = true,
+            Title = "Select NSF file",
+            AllowMultiple = false,
             FileTypeFilter = [new FilePickerFileType("NSF files") { Patterns = ["*.nsf"] }],
         });
 
-        AddFiles(picked.Select(f => f.TryGetLocalPath()).OfType<string>());
-    }
-
-    private void OnRemoveFilesClick(object? sender, RoutedEventArgs e)
-    {
-        foreach (string path in FilesList.SelectedItems!.Cast<string>().ToList())
+        if (picked.Count > 0 && picked[0].TryGetLocalPath() is { } path)
         {
-            _files.Remove(path);
+            NsfPathBox.Text = path;
         }
     }
 
-    private async void OnBrowseOutputClick(object? sender, RoutedEventArgs e)
+    private async void OnBrowseNesClick(object? sender, RoutedEventArgs e)
     {
-        IReadOnlyList<IStorageFolder> picked = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        string? current = NonEmpty(NesPathBox.Text);
+        string? folder = current is not null ? Path.GetDirectoryName(current) : null;
+
+        IStorageFile? picked = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
-            Title = "Select output folder",
+            Title = "Save NES ROM as",
+            DefaultExtension = "nes",
+            SuggestedFileName = current is not null ? Path.GetFileName(current) : null,
+            SuggestedStartLocation = folder is not null && Directory.Exists(folder)
+                ? await StorageProvider.TryGetFolderFromPathAsync(folder)
+                : null,
+            FileTypeChoices = [new FilePickerFileType("NES ROM") { Patterns = ["*.nes"] }],
         });
 
-        string? path = picked.Count > 0 ? picked[0].TryGetLocalPath() : null;
-        if (path is not null)
+        if (picked?.TryGetLocalPath() is { } path)
         {
-            OutputFolderBox.Text = path;
+            NesPathBox.Text = path;
         }
     }
 
@@ -128,145 +162,264 @@ public partial class MainWindow : Window
             FileTypeFilter = [new FilePickerFileType("PNG images") { Patterns = ["*.png"] }],
         });
 
-        string? path = picked.Count > 0 ? picked[0].TryGetLocalPath() : null;
-        if (path is not null)
+        if (picked.Count > 0 && picked[0].TryGetLocalPath() is { } path)
         {
             ImagePathBox.Text = path;
         }
     }
 
+    // .nsf sets the input, .png sets the image; first of each wins.
     private void OnDrop(object? sender, DragEventArgs e)
     {
-        IStorageItem[]? files = e.DataTransfer.TryGetFiles();
-        if (files is null)
+        string[] paths = [.. (e.DataTransfer.TryGetFiles() ?? []).Select(f => f.TryGetLocalPath()).OfType<string>()];
+
+        string? nsf = paths.FirstOrDefault(p => Path.GetExtension(p).Equals(".nsf", StringComparison.OrdinalIgnoreCase));
+        string? png = paths.FirstOrDefault(p => Path.GetExtension(p).Equals(".png", StringComparison.OrdinalIgnoreCase));
+
+        if (nsf is not null)
         {
+            NsfPathBox.Text = nsf;
+        }
+        if (png is not null)
+        {
+            ImagePathBox.Text = png;
+        }
+    }
+
+    // ---------------------------------------------------------------- NSF
+
+    private void OnNsfPathChanged()
+    {
+        string? nsfPath = NonEmpty(NsfPathBox.Text);
+
+        // Follow the NSF with a sibling .nes unless the user picked their own output.
+        string? output = NonEmpty(NesPathBox.Text);
+        if (output is null || output == _autoOutputPath)
+        {
+            _autoOutputPath = nsfPath is not null ? Path.ChangeExtension(nsfPath, ".nes") : null;
+            NesPathBox.Text = _autoOutputPath ?? "";
+        }
+
+        _header = null;
+        _mapper = null;
+
+        if (nsfPath is null)
+        {
+            NsfInfoText.Text = "";
+        }
+        else if (!File.Exists(nsfPath))
+        {
+            NsfInfoText.Text = "File not found.";
+        }
+        else
+        {
+            try
+            {
+                _header = NsfHeader.Parse(File.ReadAllBytes(nsfPath));
+                string mapperText;
+                try
+                {
+                    _mapper = MapperSelector.Select(_header.ExpansionChips);
+                    mapperText = $"{(int)_mapper} ({_mapper})";
+                }
+                catch (NotSupportedException ex)
+                {
+                    mapperText = ex.Message;
+                }
+
+                NsfInfoText.Text =
+                    $"Title:     {_header.SongName}\n" +
+                    $"Artist:    {_header.Artist}\n" +
+                    $"Copyright: {_header.Copyright}\n" +
+                    $"Songs:     {_header.TotalSongs} (starting at {_header.StartingSong})\n" +
+                    $"Chips:     {_header.ExpansionChips}\n" +
+                    $"Mapper:    {mapperText}";
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                NsfInfoText.Text = $"Can't read NSF: {ex.Message}";
+            }
+        }
+
+        UpdatePlayerScreens();
+    }
+
+    // ---------------------------------------------------------------- image
+
+    private void ScheduleImageRender()
+    {
+        _imageDebounce.Stop();
+        _imageDebounce.Start();
+    }
+
+    private async Task RenderImageAsync()
+    {
+        int version = ++_imageVersion;
+        string? imagePath = NonEmpty(ImagePathBox.Text);
+
+        if (imagePath is null)
+        {
+            ShowImageResult(null, "No image selected.");
+            return;
+        }
+        if (!File.Exists(imagePath))
+        {
+            ShowImageResult(null, "Image file not found.");
             return;
         }
 
-        IEnumerable<string> paths = files
-            .Select(f => f.TryGetLocalPath())
-            .OfType<string>()
-            .Where(p => Path.GetExtension(p).Equals(".nsf", StringComparison.OrdinalIgnoreCase));
+        ImageSettings settings = ReadImageSettings();
+        ImageStatusText.Text = "Rendering…";
 
-        AddFiles(paths);
-    }
-
-    private void AddFiles(IEnumerable<string> paths)
-    {
-        foreach (string path in paths)
+        try
         {
-            if (!_files.Contains(path))
+            Png2Chr.ConvertResult result = await Task.Run(() =>
+                Png2Chr.Converter.Run(ImageIncGenerator.BuildOptions(imagePath, settings)));
+            if (version == _imageVersion)
             {
-                _files.Add(path);
+                ShowImageResult(result, null);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException)
+        {
+            if (version == _imageVersion)
+            {
+                ShowImageResult(null, $"Failed: {ex.Message}");
             }
         }
     }
 
-    private async void OnConvertClick(object? sender, RoutedEventArgs e)
+    private void ShowImageResult(Png2Chr.ConvertResult? result, string? message)
     {
-        if (_isConverting || _files.Count == 0)
+        _imageResult = result;
+        _stages = result is null ? null : new StageImages(
+            ToBitmap(result.Target), ToBitmap(result.BgImage), ToBitmap(result.SprImage), ToBitmap(result.FinalImage));
+        ImageStatusText.Text = message ?? "";
+        UpdateStageImage();
+        UpdatePalette();
+        UpdatePlayerScreens();
+    }
+
+    private void UpdateStageImage()
+    {
+        StageImage.Source = (_stages, StageList.SelectedIndex) switch
+        {
+            (null, _) => null,
+            (var s, 0) => s.Value.Source,
+            (var s, 1) => s.Value.Background,
+            (var s, 2) => s.Value.Sprites,
+            (var s, _) => s.Value.Final,
+        };
+    }
+
+    private readonly record struct StageImages(Bitmap Source, Bitmap Background, Bitmap Sprites, Bitmap Final);
+
+    // Backdrop is index 0 of every row in BgPalRgb already (see Converter.PalRgb) -
+    // background palettes give up their own $3Fx0 slot to it (setup_palette), so
+    // showing it there matches what upload_image actually writes to $3F00-$3F1F.
+    private void UpdatePalette()
+    {
+        PaletteRows.Children.Clear();
+        if (_imageResult is not { } result)
         {
             return;
         }
 
-        string[] inputs = [.. _files];
-        string? outputFolder = string.IsNullOrWhiteSpace(OutputFolderBox.Text) ? null : OutputFolderBox.Text;
-        string? imagePath = string.IsNullOrWhiteSpace(ImagePathBox.Text) ? null : ImagePathBox.Text;
-        ImageSettings imageSettings = ReadImageSettings(ImageModeBox, ImageDitherBox, ImageStrengthSlider);
+        for (int p = 0; p < result.BgPalRgb.Length; p++)
+        {
+            Color?[] colors = [.. result.BgPalRgb[p].Select(rgb => (Color?)ToColor(rgb))];
+            PaletteRows.Children.Add(BuildPaletteRow($"BG{p}", colors));
+        }
+
+        for (int p = 0; p < result.SprPalettes.Count; p++)
+        {
+            Color?[] colors = [null, .. result.SprPalettes[p].Select(ci => (Color?)ToColor(Png2Chr.NesPalette.UsableRgb[ci]))];
+            PaletteRows.Children.Add(BuildPaletteRow($"SPR{p}", colors));
+        }
+    }
+
+    // ---------------------------------------------------------------- player preview
+
+    private void UpdatePlayerScreens()
+    {
+        if (_playerScreen is null)
+        {
+            return;
+        }
+
+        // Mapper 69 builds ignore --image (see ConvertOne).
+        bool imageSupported = _mapper is not TargetMapper.Mapper69Sunsoft5B;
+        Png2Chr.Image? image = imageSupported ? _imageResult?.FinalImage : null;
+
+        WithImageLabel.Text = !imageSupported ? "Player with image (not supported on mapper 69)"
+            : _imageResult is null ? "Player with image (no image)"
+            : "Player with image";
+
+        ScreenWithImage.Source = ToBitmap(_playerScreen.Render(_header, image));
+        ScreenWithoutImage.Source = ToBitmap(_playerScreen.Render(_header, null));
+    }
+
+    // ---------------------------------------------------------------- convert
+
+    private async void OnConvertClick(object? sender, RoutedEventArgs e)
+    {
+        if (_isConverting)
+        {
+            return;
+        }
+
+        string? inputPath = NonEmpty(NsfPathBox.Text);
+        string? outputPath = NonEmpty(NesPathBox.Text);
+        if (inputPath is null || !File.Exists(inputPath))
+        {
+            StatusText.Text = "Select an existing NSF first.";
+            return;
+        }
+        if (outputPath is null)
+        {
+            StatusText.Text = "Select an output path.";
+            return;
+        }
+        if (_repoRoot is null)
+        {
+            StatusText.Text = "Repository root not found, see log.";
+            return;
+        }
+
+        string? imagePath = NonEmpty(ImagePathBox.Text);
+        ImageSettings imageSettings = ReadImageSettings();
+        string repoRoot = _repoRoot;
 
         _isConverting = true;
         ConvertButton.IsEnabled = false;
         LogBox.Text = "";
         StatusText.Text = "Converting…";
 
-        int failed = await Task.Run(() => ConvertAll(inputs, outputFolder, imagePath, imageSettings));
+        // Background thread: the builders shell out to ca65/ld65 and block on exit.
+        bool ok = await Task.Run(() => ConvertOne(inputPath, outputPath, repoRoot, imagePath, imageSettings));
 
-        StatusText.Text = failed == 0
-            ? $"Done: {inputs.Length}/{inputs.Length} converted."
-            : $"Done: {inputs.Length - failed}/{inputs.Length} converted, {failed} failed.";
+        StatusText.Text = ok ? $"Done: {outputPath}" : "Failed, see log.";
         ConvertButton.IsEnabled = true;
         _isConverting = false;
     }
 
-    // Runs on a background thread: RepoLayout/Mapper31RomBuilder shell out to
-    // ca65/ld65 and block on process exit (see NSF2NES.Core/ProcessRunner.cs).
-    // Conversions must stay sequential - Mapper31RomBuilder.Build overwrites
-    // shared files under nes_player/ (song.inc, mapper31.cfg, ...) per call.
-    private int ConvertAll(string[] inputs, string? outputFolder, string? imagePath, ImageSettings imageSettings)
-    {
-        string repoRoot;
-        try
-        {
-            repoRoot = RepoLayout.FindRoot(AppContext.BaseDirectory);
-        }
-        catch (DirectoryNotFoundException ex)
-        {
-            Log(ex.Message);
-            return inputs.Length;
-        }
-
-        if (outputFolder is not null)
-        {
-            Directory.CreateDirectory(outputFolder);
-        }
-
-        int failed = 0;
-        foreach (string inputPath in inputs)
-        {
-            string outputPath = outputFolder is not null
-                ? Path.Combine(outputFolder, Path.GetFileNameWithoutExtension(inputPath) + ".nes")
-                : Path.ChangeExtension(inputPath, ".nes");
-
-            if (!ConvertOne(inputPath, outputPath, repoRoot, imagePath, imageSettings))
-            {
-                failed++;
-            }
-        }
-
-        return failed;
-    }
-
     private bool ConvertOne(string inputPath, string outputPath, string repoRoot, string? imagePath, ImageSettings imageSettings)
     {
-        byte[] data;
-        try
-        {
-            data = File.ReadAllBytes(inputPath);
-        }
-        catch (IOException ex)
-        {
-            Log($"Failed to read '{inputPath}': {ex.Message}");
-            return false;
-        }
-
         NsfHeader header;
-        try
-        {
-            header = NsfHeader.Parse(data);
-        }
-        catch (InvalidDataException ex)
-        {
-            Log($"Failed to parse '{inputPath}': {ex.Message}");
-            return false;
-        }
-
         TargetMapper mapper;
         try
         {
+            header = NsfHeader.Parse(File.ReadAllBytes(inputPath));
             mapper = MapperSelector.Select(header.ExpansionChips);
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPath))!);
         }
-        catch (NotSupportedException ex)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException or UnauthorizedAccessException)
         {
             Log(ex.Message);
             return false;
         }
 
-        Log($"Song:      {header.SongName}");
-        Log($"Artist:    {header.Artist}");
-        Log($"Copyright: {header.Copyright}");
-        Log($"Songs:     {header.TotalSongs} (starting at {header.StartingSong})");
-        Log($"Chips:     {header.ExpansionChips}");
-        Log($"Mapper:    {(int)mapper} ({mapper})");
+        Log($"Mapper: {(int)mapper} ({mapper})");
 
         try
         {
@@ -278,7 +431,7 @@ public partial class MainWindow : Window
                 case TargetMapper.Mapper69Sunsoft5B:
                     if (imagePath is not null)
                     {
-                        Log("--image is not supported on the Mapper 69 (Sunsoft 5B) target yet; ignoring.");
+                        Log("Image is not supported on the Mapper 69 (Sunsoft 5B) target yet; ignoring.");
                     }
                     Mapper69RomBuilder.Build(repoRoot, header, Path.GetFullPath(inputPath), outputPath);
                     break;
@@ -294,229 +447,19 @@ public partial class MainWindow : Window
         }
 
         Log($"Wrote {outputPath}");
-        Log("");
         return true;
     }
 
-    private async void OnBrowsePreviewImageClick(object? sender, RoutedEventArgs e)
-    {
-        IReadOnlyList<IStorageFile> picked = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-        {
-            Title = "Select image (128x128 PNG)",
-            AllowMultiple = false,
-            FileTypeFilter = [new FilePickerFileType("PNG images") { Patterns = ["*.png"] }],
-        });
-
-        string? path = picked.Count > 0 ? picked[0].TryGetLocalPath() : null;
-        if (path is not null)
-        {
-            PreviewImagePathBox.Text = path;
-        }
-    }
-
-    private async void OnRefreshPreviewClick(object? sender, RoutedEventArgs e)
-    {
-        string? imagePath = string.IsNullOrWhiteSpace(PreviewImagePathBox.Text) ? null : PreviewImagePathBox.Text;
-        if (imagePath is null)
-        {
-            ClearPreviewImages();
-            PreviewStatusText.Text = "Select an image first.";
-            return;
-        }
-
-        ImageSettings settings = ReadImageSettings(PreviewModeBox, PreviewDitherBox, PreviewStrengthSlider);
-        RefreshPreviewButton.IsEnabled = false;
-        PreviewStatusText.Text = "Rendering…";
-
-        try
-        {
-            string[] spr = ((PreviewSpritesBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "64x8").Split('x');
-            int maxSprites = int.Parse(spr[0]), spriteHeight = int.Parse(spr[1]);
-            (PreviewImages images, Png2Chr.ConvertResult result) =
-                await Task.Run(() => RenderPreview(imagePath, settings, maxSprites, spriteHeight));
-            _previewImages = images;
-            UpdatePreviewImageControl();
-            UpdatePreviewPalette(result);
-            PreviewStatusText.Text = "Pick a stage above to inspect it.";
-        }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException)
-        {
-            ClearPreviewImages();
-            PreviewStatusText.Text = $"Failed: {ex.Message}";
-        }
-        finally
-        {
-            RefreshPreviewButton.IsEnabled = true;
-        }
-    }
-
-    private void ClearPreviewImages()
-    {
-        _previewImages = null;
-        PreviewImageControl.Source = null;
-        PreviewPaletteRows.Children.Clear();
-    }
-
-    private void UpdatePreviewImageControl()
-    {
-        PreviewImageControl.Source = (_previewImages, PreviewStageList.SelectedIndex) switch
-        {
-            (null, _) => null,
-            (var images, 0) => images.Value.Source,
-            (var images, 1) => images.Value.Background,
-            (var images, 2) => images.Value.Sprites,
-            (var images, _) => images.Value.Final,
-        };
-    }
-
-    private readonly record struct PreviewImages(WriteableBitmap Source, WriteableBitmap Background, WriteableBitmap Sprites, WriteableBitmap Final);
-
-    // Same options ImageIncGenerator.Generate uses to build the actual
-    // ROM image data, so the preview matches what upload_image (ppu.s) shows.
-    // Renders every stage Converter.Run produces (see NSF2NES.Png2Chr.ConvertResult):
-    // the fitted source, the background-only render, the sprite-only render, and
-    // the final background+sprite composite.
-    // maxSprites/spriteHeight override the ROM budget to try larger sprite layers.
-    private static (PreviewImages Images, Png2Chr.ConvertResult Result) RenderPreview(
-        string imagePath, ImageSettings settings, int maxSprites, int spriteHeight)
-    {
-        Png2Chr.Options options = ImageIncGenerator.BuildOptions(imagePath, settings);
-        options.MaxSprites = maxSprites;
-        options.SpriteHeight = spriteHeight;
-
-        Png2Chr.ConvertResult result = Png2Chr.Converter.Run(options);
-        var images = new PreviewImages(
-            ToBitmap(result.Target),
-            ToBitmap(result.BgImage),
-            ToBitmap(result.SprImage),
-            ToBitmap(result.FinalImage));
-        return (images, result);
-    }
-
-    // Backdrop is index 0 of every row in BgPalRgb already (see Converter.PalRgb) -
-    // background palettes give up their own $3Fx0 slot to it (setup_palette), so
-    // showing it there matches what upload_image actually writes to $3F00-$3F1F.
-    private void UpdatePreviewPalette(Png2Chr.ConvertResult result)
-    {
-        PreviewPaletteRows.Children.Clear();
-
-        for (int p = 0; p < result.BgPalRgb.Length; p++)
-        {
-            Color?[] colors = [.. result.BgPalRgb[p].Select(rgb => (Color?)ToColor(rgb))];
-            PreviewPaletteRows.Children.Add(BuildPaletteRow($"BG{p}", colors));
-        }
-
-        for (int p = 0; p < result.SprPalettes.Count; p++)
-        {
-            Color?[] colors = [null, .. result.SprPalettes[p].Select(ci => (Color?)ToColor(Png2Chr.NesPalette.UsableRgb[ci]))];
-            PreviewPaletteRows.Children.Add(BuildPaletteRow($"SPR{p}", colors));
-        }
-    }
-
-    private async void OnBrowseCeilingImageClick(object? sender, RoutedEventArgs e)
-    {
-        IReadOnlyList<IStorageFile> picked = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-        {
-            Title = "Select image (PNG)",
-            AllowMultiple = false,
-            FileTypeFilter = [new FilePickerFileType("PNG images") { Patterns = ["*.png"] }],
-        });
-
-        string? path = picked.Count > 0 ? picked[0].TryGetLocalPath() : null;
-        if (path is not null)
-        {
-            CeilingImagePathBox.Text = path;
-        }
-    }
-
-    private async void OnRefreshCeilingClick(object? sender, RoutedEventArgs e)
-    {
-        string? imagePath = string.IsNullOrWhiteSpace(CeilingImagePathBox.Text) ? null : CeilingImagePathBox.Text;
-        if (imagePath is null)
-        {
-            ClearCeilingImages();
-            CeilingStatusText.Text = "Select an image first.";
-            return;
-        }
-
-        int blockSize = BlockSize32Radio.IsChecked == true ? 32 : 16;
-
-        RefreshCeilingButton.IsEnabled = false;
-        CeilingStatusText.Text = "Rendering…";
-
-        try
-        {
-            (PreviewImages images, Png2Chr.BlockCeilingResult result) = await Task.Run(() => RenderCeiling(imagePath, blockSize));
-            _ceilingImages = images;
-            UpdateCeilingImageControl();
-            UpdateCeilingPalette(result);
-            CeilingStatusText.Text = $"{result.UsedColors.Length} distinct NES colors used in total (real hardware shows at most ~25 at once).";
-        }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException)
-        {
-            ClearCeilingImages();
-            CeilingStatusText.Text = $"Failed: {ex.Message}";
-        }
-        finally
-        {
-            RefreshCeilingButton.IsEnabled = true;
-        }
-    }
-
-    private void ClearCeilingImages()
-    {
-        _ceilingImages = null;
-        CeilingImageControl.Source = null;
-        CeilingPaletteSwatches.Children.Clear();
-    }
-
-    private void UpdateCeilingImageControl()
-    {
-        CeilingImageControl.Source = (_ceilingImages, CeilingStageList.SelectedIndex) switch
-        {
-            (null, _) => null,
-            (var images, 0) => images.Value.Source,
-            (var images, 1) => images.Value.Background,
-            (var images, 2) => images.Value.Sprites,
-            (var images, _) => images.Value.Final,
-        };
-    }
-
-    // Independent per-block quality ceiling (see NSF2NES.Png2Chr.Converter.RunBlockCeiling):
-    // no shared palette/OAM budget, so every block gets its own full 4+3 color
-    // treatment. Not encodable to a real ROM - purely a visual reference for
-    // how much the background+sprite layering trick can buy per block.
-    private static (PreviewImages Images, Png2Chr.BlockCeilingResult Result) RenderCeiling(string imagePath, int blockSize)
-    {
-        var options = new Png2Chr.BlockCeilingOptions { Input = imagePath, BlockSize = blockSize };
-        Png2Chr.BlockCeilingResult result = Png2Chr.Converter.RunBlockCeiling(options);
-        var images = new PreviewImages(
-            ToBitmap(result.Target),
-            ToBitmap(result.BgImage),
-            ToBitmap(result.SprImage),
-            ToBitmap(result.FinalImage));
-        return (images, result);
-    }
-
-    // Flat, deduplicated - blocks are independent, so there is no grouping
-    // into 4-color hardware palettes here (see BlockCeilingResult.UsedColors).
-    private void UpdateCeilingPalette(Png2Chr.BlockCeilingResult result)
-    {
-        CeilingPaletteSwatches.Children.Clear();
-        foreach (int ci in result.UsedColors)
-        {
-            CeilingPaletteSwatches.Children.Add(CreateSwatch(ToColor(Png2Chr.NesPalette.UsableRgb[ci])));
-        }
-    }
+    // ---------------------------------------------------------------- helpers
 
     private static Color ToColor(double[] rgb) => Color.FromRgb((byte)rgb[0], (byte)rgb[1], (byte)rgb[2]);
 
     private static StackPanel BuildPaletteRow(string label, IReadOnlyList<Color?> colors)
     {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0, Margin = new Thickness(0, 0, 0, 2) };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0 };
         row.Children.Add(new TextBlock
         {
-            Text = label, Width = 44, VerticalAlignment = VerticalAlignment.Center,
+            Text = label, Width = 40, VerticalAlignment = VerticalAlignment.Center,
             FontFamily = new FontFamily("Consolas,Menlo,monospace"),
         });
         foreach (Color? c in colors)
@@ -531,7 +474,7 @@ public partial class MainWindow : Window
     {
         var border = new Border
         {
-            Width = 22, Height = 22, Margin = new Thickness(2),
+            Width = 20, Height = 20, Margin = new Thickness(1),
             BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1),
             Background = color is { } c ? new SolidColorBrush(c) : Brushes.Transparent,
         };

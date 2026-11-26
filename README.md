@@ -22,6 +22,9 @@ nsf2nes "song.nsf" --image logo.png --image-dither fs --image-dither-strength 0.
 
 From source: `dotnet run --project nsf_converter/NSF2NES.Cli -- <args>`.
 
+GUI: `dotnet run --project nsf_converter/NSF2NES.Gui` — one NSF at a time, with live image
+and player-screen previews.
+
 Controls: Left/Right — previous/next track, Start — play/stop.
 
 ## Setup

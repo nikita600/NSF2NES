@@ -53,7 +53,7 @@ white) via `Options.FixedBgPalettes`: blocks may use it, but it is never refit.
 
 ## Block ceiling mode
 
-`Converter.BlockCeiling.cs` (GUI "Block ceiling" tab) gives each 16x16 or 32x32
+`Converter.BlockCeiling.cs` (`Converter.RunBlockCeiling`, library only) gives each 16x16 or 32x32
 block its own 4-color background and 3-color sprite palette with no budgets. It
 can't be built into a ROM; it shows the quality upper bound.
 

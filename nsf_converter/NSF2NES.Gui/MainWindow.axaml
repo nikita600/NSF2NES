@@ -2,189 +2,110 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="NSF2NES.Gui.MainWindow"
         Title="NSF2NES"
-        Width="720" Height="560"
-        MinWidth="560" MinHeight="420"
+        Width="1180" Height="780"
+        MinWidth="900" MinHeight="620"
         DragDrop.AllowDrop="True">
 
-    <TabControl>
-        <TabItem Header="Convert">
-            <Grid Margin="12" RowDefinitions="Auto,Auto,Auto,Auto,*" ColumnDefinitions="*">
+    <Grid Margin="12" ColumnDefinitions="*,16,400">
 
-                <TextBlock Grid.Row="0" Margin="0,0,0,8" TextWrapping="Wrap"
-                           Text="Drop .nsf files here, or use &quot;Add files…&quot;. Each one becomes a .nes next to itself, unless you pick an output folder below." />
+        <!-- Left: input/output, image settings and preview, convert + log -->
+        <Grid Grid.Column="0" RowDefinitions="Auto,Auto,Auto,Auto,*,Auto,110">
 
-                <Grid Grid.Row="1" Margin="0,0,0,8" ColumnDefinitions="*,Auto,Auto,Auto">
-                    <ListBox x:Name="FilesList" Grid.Column="0" Height="120" SelectionMode="Multiple" />
-                    <StackPanel Grid.Column="1" Margin="8,0,0,0" Spacing="4">
-                        <Button x:Name="AddFilesButton" Content="Add files…" HorizontalAlignment="Stretch" />
-                        <Button x:Name="RemoveFilesButton" Content="Remove" HorizontalAlignment="Stretch" />
-                        <Button x:Name="ClearFilesButton" Content="Clear" HorizontalAlignment="Stretch" />
-                    </StackPanel>
-                </Grid>
+            <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto">
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="Input NSF:" VerticalAlignment="Center" Margin="0,0,8,4" />
+                <TextBox Grid.Row="0" Grid.Column="1" x:Name="NsfPathBox" Margin="0,0,8,4"
+                         PlaceholderText="Drop an .nsf here or browse" />
+                <Button Grid.Row="0" Grid.Column="2" x:Name="BrowseNsfButton" Content="Browse…" Margin="0,0,0,4" />
 
-                <Grid Grid.Row="2" Margin="0,0,0,4" ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto,Auto">
-                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Output folder (optional):" VerticalAlignment="Center" Margin="0,0,8,4" />
-                    <TextBox Grid.Row="0" Grid.Column="1" x:Name="OutputFolderBox" Margin="0,0,8,4" />
-                    <Button Grid.Row="0" Grid.Column="2" x:Name="BrowseOutputButton" Content="Browse…" Margin="0,0,0,4" />
-
-                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Image (optional):" VerticalAlignment="Center" Margin="0,0,8,0" />
-                    <TextBox Grid.Row="1" Grid.Column="1" x:Name="ImagePathBox" Margin="0,0,8,0" />
-                    <Button Grid.Row="1" Grid.Column="2" x:Name="BrowseImageButton" Content="Browse…" />
-
-                    <StackPanel Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,4,0,0" Orientation="Horizontal" Spacing="8">
-                        <TextBlock Text="Mode:" VerticalAlignment="Center" />
-                        <ComboBox x:Name="ImageModeBox" SelectedIndex="0" MinWidth="120">
-                            <ComboBoxItem Content="Color" Tag="0" />
-                            <ComboBoxItem Content="Grayscale" Tag="-1" />
-                            <ComboBoxItem Content="Tint, 1 hue" Tag="1" />
-                            <ComboBoxItem Content="Tint, 2 hues" Tag="2" />
-                            <ComboBoxItem Content="Tint, 3 hues" Tag="3" />
-                        </ComboBox>
-                        <TextBlock Text="Dither:" VerticalAlignment="Center" Margin="8,0,0,0" />
-                        <ComboBox x:Name="ImageDitherBox" SelectedIndex="0" MinWidth="150">
-                            <ComboBoxItem Content="None" Tag="none" />
-                            <ComboBoxItem Content="Floyd-Steinberg" Tag="fs" />
-                            <ComboBoxItem Content="Ordered (Bayer 4x4)" Tag="ordered" />
-                        </ComboBox>
-                        <TextBlock Text="Strength:" VerticalAlignment="Center" Margin="8,0,0,0" />
-                        <Slider x:Name="ImageStrengthSlider" Minimum="0.1" Maximum="1" Value="1"
-                                TickFrequency="0.05" IsSnapToTickEnabled="True" Width="160" VerticalAlignment="Center" />
-                        <TextBlock x:Name="ImageStrengthText" VerticalAlignment="Center" MinWidth="32" />
-                    </StackPanel>
-                </Grid>
-
-                <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,8,0,8" Spacing="8">
-                    <Button x:Name="ConvertButton" Content="Convert" FontWeight="Bold" Padding="16,6" />
-                    <TextBlock x:Name="StatusText" VerticalAlignment="Center" Opacity="0.7" />
-                </StackPanel>
-
-                <TextBox Grid.Row="4" x:Name="LogBox"
-                          IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
-                          FontFamily="Consolas,Menlo,monospace"
-                          VerticalContentAlignment="Top"
-                          ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Auto" />
-
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="Output NES:" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBox Grid.Row="1" Grid.Column="1" x:Name="NesPathBox" Margin="0,0,8,0"
+                         PlaceholderText="Defaults to the NSF's folder" />
+                <Button Grid.Row="1" Grid.Column="2" x:Name="BrowseNesButton" Content="Browse…" />
             </Grid>
-        </TabItem>
 
-        <TabItem Header="Image preview">
-            <Grid Margin="12" RowDefinitions="Auto,Auto,Auto,Auto,*,Auto" ColumnDefinitions="*">
+            <TextBlock Grid.Row="1" x:Name="NsfInfoText" Margin="0,8,0,0" Opacity="0.75" TextWrapping="Wrap"
+                       FontFamily="Consolas,Menlo,monospace" />
 
-                <TextBlock Grid.Row="0" Margin="0,0,0,8" TextWrapping="Wrap"
-                           Text="Pick a 128x128 PNG and see every step of the nes_2bpp pipeline that turns it into NES background/sprite tiles (same palette/tile/sprite budget the ROM build uses)." />
+            <Grid Grid.Row="2" Margin="0,12,0,0" ColumnDefinitions="Auto,*,Auto,Auto">
+                <TextBlock Grid.Column="0" Text="Image:" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBox Grid.Column="1" x:Name="ImagePathBox" Margin="0,0,8,0"
+                         PlaceholderText="Optional 128x128 PNG shown in the player" />
+                <Button Grid.Column="2" x:Name="BrowseImageButton" Content="Browse…" Margin="0,0,8,0" />
+                <Button Grid.Column="3" x:Name="ClearImageButton" Content="Clear" />
+            </Grid>
 
-                <Grid Grid.Row="1" Margin="0,0,0,8" ColumnDefinitions="Auto,*,Auto,Auto" RowDefinitions="Auto,Auto">
-                    <TextBlock Grid.Column="0" Text="Image:" VerticalAlignment="Center" Margin="0,0,8,0" />
-                    <TextBox Grid.Column="1" x:Name="PreviewImagePathBox" Margin="0,0,8,0" />
-                    <Button Grid.Column="2" x:Name="BrowsePreviewImageButton" Content="Browse…" Margin="0,0,8,0" />
-                    <Button Grid.Column="3" x:Name="RefreshPreviewButton" Content="Generate preview" />
+            <WrapPanel Grid.Row="3" Margin="0,8,0,0" Orientation="Horizontal">
+                <TextBlock Text="Mode:" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <ComboBox x:Name="ImageModeBox" SelectedIndex="0" MinWidth="120" Margin="0,0,16,4">
+                    <ComboBoxItem Content="Color" Tag="0" />
+                    <ComboBoxItem Content="Grayscale" Tag="-1" />
+                    <ComboBoxItem Content="Tint, 1 hue" Tag="1" />
+                    <ComboBoxItem Content="Tint, 2 hues" Tag="2" />
+                    <ComboBoxItem Content="Tint, 3 hues" Tag="3" />
+                </ComboBox>
+                <TextBlock Text="Dither:" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <ComboBox x:Name="ImageDitherBox" SelectedIndex="0" MinWidth="150" Margin="0,0,16,4">
+                    <ComboBoxItem Content="None" Tag="none" />
+                    <ComboBoxItem Content="Floyd-Steinberg" Tag="fs" />
+                    <ComboBoxItem Content="Ordered (Bayer 4x4)" Tag="ordered" />
+                </ComboBox>
+                <TextBlock Text="Strength:" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <Slider x:Name="ImageStrengthSlider" Minimum="0.1" Maximum="1" Value="1"
+                        TickFrequency="0.05" IsSnapToTickEnabled="True" Width="140" VerticalAlignment="Center" />
+                <TextBlock x:Name="ImageStrengthText" VerticalAlignment="Center" MinWidth="32" Margin="8,0,0,0" />
+            </WrapPanel>
 
-                    <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="3" Margin="0,8,0,0" Orientation="Horizontal" Spacing="8">
-                        <TextBlock Text="Mode:" VerticalAlignment="Center" />
-                        <ComboBox x:Name="PreviewModeBox" SelectedIndex="0" MinWidth="120">
-                            <ComboBoxItem Content="Color" Tag="0" />
-                            <ComboBoxItem Content="Grayscale" Tag="-1" />
-                            <ComboBoxItem Content="Tint, 1 hue" Tag="1" />
-                            <ComboBoxItem Content="Tint, 2 hues" Tag="2" />
-                            <ComboBoxItem Content="Tint, 3 hues" Tag="3" />
-                        </ComboBox>
-                        <TextBlock Text="Dither:" VerticalAlignment="Center" Margin="8,0,0,0" />
-                        <ComboBox x:Name="PreviewDitherBox" SelectedIndex="0" MinWidth="150">
-                            <ComboBoxItem Content="None" Tag="none" />
-                            <ComboBoxItem Content="Floyd-Steinberg" Tag="fs" />
-                            <ComboBoxItem Content="Ordered (Bayer 4x4)" Tag="ordered" />
-                        </ComboBox>
-                        <TextBlock Text="Strength:" VerticalAlignment="Center" Margin="8,0,0,0" />
-                        <Slider x:Name="PreviewStrengthSlider" Minimum="0.1" Maximum="1" Value="1"
-                                TickFrequency="0.05" IsSnapToTickEnabled="True" Width="160" VerticalAlignment="Center" />
-                        <TextBlock x:Name="PreviewStrengthText" VerticalAlignment="Center" MinWidth="32" />
-                        <TextBlock Text="Sprites:" VerticalAlignment="Center" Margin="8,0,0,0" />
-                        <ComboBox x:Name="PreviewSpritesBox" SelectedIndex="0" MinWidth="150"
-                                  ToolTip.Tip="Preview only: ROM builds always use 64 8x8 sprites">
-                            <ComboBoxItem Content="64, 8x8 (ROM)" Tag="64x8" />
-                            <ComboBoxItem Content="32, 8x8" Tag="32x8" />
-                            <ComboBoxItem Content="16, 8x8" Tag="16x8" />
-                            <ComboBoxItem Content="64, 8x16" Tag="64x16" />
-                        </ComboBox>
-                    </StackPanel>
-                </Grid>
-
-                <TextBlock Grid.Row="2" x:Name="PreviewStatusText" Margin="0,0,0,8" Opacity="0.7" />
-
-                <ListBox x:Name="PreviewStageList" Grid.Row="3" Margin="0,0,0,8" SelectionMode="Single">
+            <Grid Grid.Row="4" Margin="0,8,0,0" ColumnDefinitions="*,12,Auto" RowDefinitions="Auto,*">
+                <ListBox Grid.Row="0" Grid.Column="0" x:Name="StageList" Margin="0,0,0,4" SelectionMode="Single">
                     <ListBox.ItemsPanel>
                         <ItemsPanelTemplate>
                             <StackPanel Orientation="Horizontal" Spacing="4" />
                         </ItemsPanelTemplate>
                     </ListBox.ItemsPanel>
-                    <ListBoxItem Content="1. Source (fitted)" />
-                    <ListBoxItem Content="2. Background layer" />
-                    <ListBoxItem Content="3. Sprite layer" />
-                    <ListBoxItem Content="4. Final (background + sprites)" />
+                    <ListBoxItem Content="Source" />
+                    <ListBoxItem Content="Background" />
+                    <ListBoxItem Content="Sprites" />
+                    <ListBoxItem Content="Final" />
                 </ListBox>
 
-                <Border Grid.Row="4" BorderBrush="Gray" BorderThickness="1">
-                    <Image x:Name="PreviewImageControl" Stretch="Uniform"
-                           RenderOptions.BitmapInterpolationMode="None" />
+                <Border Grid.Row="1" Grid.Column="0" BorderBrush="Gray" BorderThickness="1">
+                    <Panel>
+                        <Image x:Name="StageImage" Stretch="Uniform" RenderOptions.BitmapInterpolationMode="None" />
+                        <TextBlock x:Name="ImageStatusText" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   TextWrapping="Wrap" Opacity="0.6" Margin="12" />
+                    </Panel>
                 </Border>
 
-                <StackPanel Grid.Row="5" Margin="0,8,0,0" Spacing="4">
-                    <TextBlock Text="Palette (as written to $3F00-$3F1F)" FontWeight="SemiBold" />
-                    <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-                        <StackPanel x:Name="PreviewPaletteRows" Orientation="Vertical" Spacing="2" />
-                    </ScrollViewer>
+                <StackPanel Grid.Row="0" Grid.RowSpan="2" Grid.Column="2" Spacing="4">
+                    <TextBlock Text="Palette ($3F00-$3F1F)" FontWeight="SemiBold" />
+                    <StackPanel x:Name="PaletteRows" Spacing="2" />
                 </StackPanel>
-
             </Grid>
-        </TabItem>
 
-        <TabItem Header="Block ceiling">
-            <Grid Margin="12" RowDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto" ColumnDefinitions="*">
+            <StackPanel Grid.Row="5" Orientation="Horizontal" Margin="0,12,0,8" Spacing="8">
+                <Button x:Name="ConvertButton" Content="Convert" FontWeight="Bold" Padding="16,6" />
+                <TextBlock x:Name="StatusText" VerticalAlignment="Center" Opacity="0.7" />
+            </StackPanel>
 
-                <TextBlock Grid.Row="0" Margin="0,0,0,8" TextWrapping="Wrap"
-                           Text="Quality ceiling, not a buildable ROM: each block gets its own independent 4-color background palette plus its own 3-color sprite layer, with no shared 4-palettes-per-screen limit and no OAM/scanline budget - shows the best nes_2bpp's background+sprite trick can do per block (up to 7 colors) if palettes and sprites were unlimited." />
+            <TextBox Grid.Row="6" x:Name="LogBox"
+                     IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
+                     FontFamily="Consolas,Menlo,monospace"
+                     VerticalContentAlignment="Top"
+                     ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Auto" />
+        </Grid>
 
-                <Grid Grid.Row="1" Margin="0,0,0,8" ColumnDefinitions="Auto,*,Auto,Auto">
-                    <TextBlock Grid.Column="0" Text="Image:" VerticalAlignment="Center" Margin="0,0,8,0" />
-                    <TextBox Grid.Column="1" x:Name="CeilingImagePathBox" Margin="0,0,8,0" />
-                    <Button Grid.Column="2" x:Name="BrowseCeilingImageButton" Content="Browse…" Margin="0,0,8,0" />
-                    <Button Grid.Column="3" x:Name="RefreshCeilingButton" Content="Generate" />
-                </Grid>
+        <!-- Right: mock of the player's boot screen, with and without the image -->
+        <Grid Grid.Column="2" RowDefinitions="Auto,*,Auto,*">
+            <TextBlock Grid.Row="0" x:Name="WithImageLabel" Text="Player with image" FontWeight="SemiBold" Margin="0,0,0,4" />
+            <Border Grid.Row="1" BorderBrush="Gray" BorderThickness="1" Margin="0,0,0,12" Background="Black">
+                <Image x:Name="ScreenWithImage" Stretch="Uniform" RenderOptions.BitmapInterpolationMode="None" />
+            </Border>
+            <TextBlock Grid.Row="2" Text="Player without image" FontWeight="SemiBold" Margin="0,0,0,4" />
+            <Border Grid.Row="3" BorderBrush="Gray" BorderThickness="1" Background="Black">
+                <Image x:Name="ScreenWithoutImage" Stretch="Uniform" RenderOptions.BitmapInterpolationMode="None" />
+            </Border>
+        </Grid>
 
-                <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,8" Spacing="16">
-                    <TextBlock Text="Block size:" VerticalAlignment="Center" />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <RadioButton x:Name="BlockSize16Radio" GroupName="CeilingBlockSize" Content="16x16" IsChecked="True" />
-                        <RadioButton x:Name="BlockSize32Radio" GroupName="CeilingBlockSize" Content="32x32" />
-                    </StackPanel>
-                </StackPanel>
-
-                <TextBlock Grid.Row="3" x:Name="CeilingStatusText" Margin="0,0,0,8" Opacity="0.7" />
-
-                <ListBox x:Name="CeilingStageList" Grid.Row="4" Margin="0,0,0,8" SelectionMode="Single">
-                    <ListBox.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <StackPanel Orientation="Horizontal" Spacing="4" />
-                        </ItemsPanelTemplate>
-                    </ListBox.ItemsPanel>
-                    <ListBoxItem Content="1. Source (fitted)" />
-                    <ListBoxItem Content="2. Background layer" />
-                    <ListBoxItem Content="3. Sprite layer" />
-                    <ListBoxItem Content="4. Final (background + sprites)" />
-                </ListBox>
-
-                <Border Grid.Row="5" BorderBrush="Gray" BorderThickness="1">
-                    <Image x:Name="CeilingImageControl" Stretch="Uniform"
-                           RenderOptions.BitmapInterpolationMode="None" />
-                </Border>
-
-                <StackPanel Grid.Row="6" Margin="0,8,0,0" Spacing="4">
-                    <TextBlock Text="Distinct NES colors used across all blocks (not grouped into hardware palettes - not buildable as-is)" FontWeight="SemiBold" />
-                    <WrapPanel x:Name="CeilingPaletteSwatches" />
-                </StackPanel>
-
-            </Grid>
-        </TabItem>
-    </TabControl>
+    </Grid>
 
 </Window>
