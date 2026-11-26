@@ -89,6 +89,8 @@
 .import print_song_info, start_song, handle_track_switch, draw_timer, draw_status
 .import read_controller, check_start_button
 .import check_left_button, check_right_button
+.import scope_init, scope_update, scope_draw, screen_ctrl
+.importzp SCREEN_SCOPE
 
 ; NSF_STARTING_SONG/NSF_TOTAL_SONGS and the song metadata strings come from
 ; song.inc (above) - exported here so input.s/song.s can .import them
@@ -299,6 +301,7 @@ clear_ram:
     jsr clear_nametable
     jsr print_song_info
     jsr upload_image
+    jsr init_scope_screen
 
     jsr start_song
 
@@ -395,20 +398,33 @@ loop:
     ; so enable_rendering has to run right after each to restore it -
     ; nmi_handler doesn't touch PPUMASK anywhere else, so leaving it off
     ; would blank the screen for good.
+    ;
+    ; On the oscilloscope screen (scope.s) its strips are drawn here instead,
+    ; same reasoning, and the main screen's status/timer flags are left
+    ; pending until it's shown again. enable_rendering then runs every frame,
+    ; also when nothing was drawn, so a Select toggle (set after Play, below)
+    ; takes effect here, at the start of a frame, without tearing.
+    lda screen_ctrl
+    beq main_screen_redraw
+    jsr scope_draw
+    lda #$00
+    sta PPUSCROLL
+    sta PPUSCROLL
+    jmp redraw_done
+main_screen_redraw:
     lda status_changed
     beq check_timer_redraw
     lda #$00
     sta status_changed
     jsr draw_status
-    jsr enable_rendering
 check_timer_redraw:
     lda timer_changed
     beq redraw_done
     lda #$00
     sta timer_changed
     jsr draw_timer
-    jsr enable_rendering
 redraw_done:
+    jsr enable_rendering
 
     ; Only run the song's own Play routine while actually playing - at boot
     ; (PLAYER_STOPPED) NSF_INIT_ADDR has never been called for any song yet,
@@ -427,9 +443,16 @@ skip_play:
     jsr check_start_button
     jsr check_left_button
     jsr check_right_button
+    jsr check_select_button
 
     lda controller_state
     sta controller_prev
+
+    ; Oscilloscope tiles for the next frame, from what this Play just wrote.
+    lda screen_ctrl
+    beq scope_done
+    jsr scope_update
+scope_done:
 
     ; Timer tick: counts real vblanks, not any hardware clock - NTSC runs
     ; ~60.0988 Hz, not exactly 60, so this drifts a few seconds an hour, which
@@ -531,6 +554,38 @@ copy_apushim:
     sta (nt_lo),y
     iny
     bne @tail
+@done:
+.endif
+    rts
+
+; The oscilloscope screen only exists when the converter could patch the
+; NSF's APU stores (NSF_APU_CAPTURE, song.inc) - otherwise there's nothing to
+; show, so Select does nothing. Not .procs so the .if can see the constant
+; (see call_nsf_play).
+init_scope_screen:
+.if NSF_APU_CAPTURE
+    jmp scope_init
+.else
+    rts
+.endif
+
+BTN_SELECT = $20
+
+; Select toggles between the main and oscilloscope screens. Only flips
+; screen_ctrl; the next NMI's enable_rendering applies it.
+check_select_button:
+.if NSF_APU_CAPTURE
+    lda controller_state
+    and #BTN_SELECT
+    beq @done
+    lda controller_prev
+    and #BTN_SELECT
+    bne @done
+    lda screen_ctrl
+    eor #SCREEN_SCOPE
+    sta screen_ctrl
+    beq @done
+    jsr scope_update            ; fresh tiles before the first scope frame
 @done:
 .endif
     rts

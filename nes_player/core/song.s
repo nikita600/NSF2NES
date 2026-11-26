@@ -42,6 +42,7 @@ STATUS_COL = SCREEN_CENTER_COL - (STATUS_TEXT_WIDTH / 2)
 .importzp nsf_init_a, nsf_init_x, nsf_init_y
 .importzp NSF_STARTING_SONG, NSF_TOTAL_SONGS
 .importzp PPUCTRL_NMI_OFF
+.import screen_ctrl
 .importzp TRACK_COL ; computed in main.s - see its own comment for why
 .importzp PLAYER_STOPPED, PLAYER_PLAYING
 .import song_name_str, artist_str, copyright_str
@@ -134,7 +135,9 @@ status_stop_label: .byte "STOP ", 0
     lda #$00
     sta track_changed
 
-    lda #PPUCTRL_NMI_OFF      ; NMI off - init_current_song's call_nsf_init
+    lda #PPUCTRL_NMI_OFF
+    ora screen_ctrl           ; keep showing whichever screen is selected
+                               ; NMI off - init_current_song's call_nsf_init
                                ; does its own register-7 swap (see main.s's
                                ; RAMCODE); an NMI (Play) firing mid-swap would
                                ; vector through the song's page, not ours.

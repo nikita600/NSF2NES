@@ -163,7 +163,8 @@ public static class Mapper31CfgGenerator
         sb.AppendLine("# the one piece of our own code that must still be reachable via JSR/RTS at the");
         sb.AppendLine("# moment slot 7 is switched away to the NSF's own bank for an Init/Play call -");
         sb.AppendLine("# see core/main.s and README.md \"Mapper 31: driver code must live at $F000\".");
-        sb.AppendLine("# RAM ends at $02E0: $02E0-$02FF is the APU register shadow (core/main.s).");
+        sb.AppendLine("# RAM also holds BSS (oscilloscope screen state, core/scope.s) and ends at");
+        sb.AppendLine("# $02E0: $02E0-$02FF is the APU register shadow (core/main.s).");
         if (capture)
         {
             sb.AppendLine("# APURAM holds APUSHIM: the APU store shims the patched NSF code JSRs to,");
@@ -209,6 +210,7 @@ public static class Mapper31CfgGenerator
         }
         sb.AppendLine("    CODE:     load = LAST, start = $F000,    type = ro;");
         sb.AppendLine("    RAMCODE:  load = LAST, run = RAM,        type = rw, define = yes;");
+        sb.AppendLine("    BSS:      load = RAM,                    type = bss;");
         if (capture)
         {
             sb.AppendLine("    APUSHIM:  load = LAST, run = APURAM,     type = rw, define = yes;");

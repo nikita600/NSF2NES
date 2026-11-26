@@ -65,6 +65,9 @@ public static class ApuWritePatcher
     /// <summary>Shadow of $4000-$401F; must match APU_SHADOW in nes_player/core/main.s.</summary>
     public const ushort ShadowAddress = 0x02E0;
 
+    /// <summary>The player's own RAM page: RAMCODE, BSS (oscilloscope state) and the shadow.</summary>
+    private const ushort PlayerPage = 0x0200;
+
     /// <summary>RAM searched for a free shim block: above the player's own RAMCODE/shadow page.</summary>
     private const ushort SearchStart = 0x0300, SearchEnd = 0x0800;
 
@@ -87,9 +90,9 @@ public static class ApuWritePatcher
         var notes = new List<string>(tracer.Warnings);
         int pad = SongIncGenerator.PadLength(header.LoadAddress);
 
-        if (Enumerable.Range(ShadowAddress, 0x20).Any(a => tracer.RamTouched[a]))
+        if (Enumerable.Range(PlayerPage, 0x100).Any(a => tracer.RamTouched[a]))
         {
-            notes.Add($"the song uses RAM at ${ShadowAddress:X4}, reserved for the APU shadow.");
+            notes.Add($"the song uses RAM at ${PlayerPage:X4}-${PlayerPage + 0xFF:X4}, reserved by the player.");
             return Disabled(nsfData, notes);
         }
 

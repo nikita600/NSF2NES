@@ -11,6 +11,7 @@
 .importzp attr_lo, attr_quadrant, attr_byte
 .importzp NSF_IMAGE_BANK, NSF_IMAGE_SPR_BANK
 .import nsf_bankswitch_init
+.import screen_ctrl
 
 .export disable_rendering, wait_vblank, enable_rendering
 .export ppu_goto, print_string, ascii_to_tile
@@ -131,23 +132,31 @@ PPUCTRL_NMI_OFF = $08
 ; only evaluate against a same-file "=" constant from OUTSIDE a .proc's
 ; nested scope.
 enable_rendering:
+; screen_ctrl (scope.s, a dummy 0 on Mapper 69) adds the PPUCTRL bits of
+; the currently selected screen; the oscilloscope screen also hides sprites.
 .if IMAGE_TILE_COUNT = 0
     lda #$0A
     sta PPUMASK               ; rendering on - background only, no sprites (OAM
                                ; is never initialized, so leaving sprites
                                ; enabled draws garbage from power-on OAM state)
     lda #$80
+    ora screen_ctrl
     jsr set_ppu_ctrl          ; NMI on - NSF_PLAY_ADDR now runs once per frame
                                ; via nmi_handler (main.s) - see its file
                                ; header comment.
 .else
-    lda #$1A
-    sta PPUMASK               ; rendering on - background AND sprites: the
+    lda screen_ctrl
+    beq :+
+    lda #$0A                  ; oscilloscope screen: background only
+    bne :++
+:   lda #$1A
+:   sta PPUMASK               ; rendering on - background AND sprites: the
                                ; --image PNG's sprite layer (upload_image
                                ; below) loaded real OAM data, so it's now safe
                                ; to show sprites (nothing else in this player
                                ; uses them).
     lda #$88
+    ora screen_ctrl
     jsr set_ppu_ctrl          ; NMI on (bit 7, as above) + sprite pattern
                                ; table select = $1000 (bit 3) - the image's
                                ; sprite tiles live there (upload_image),

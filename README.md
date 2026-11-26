@@ -25,7 +25,8 @@ From source: `dotnet run --project nsf_converter/NSF2NES.Cli -- <args>`.
 GUI: `dotnet run --project nsf_converter/NSF2NES.Gui` — one NSF at a time, with live image
 and player-screen previews, editable title/artist/copyright and their alignment.
 
-Controls: Left/Right — previous/next track, Start — play/stop.
+Controls: Left/Right — previous/next track, Start — play/stop, Select — oscilloscope
+screen (Mapper 31 only).
 
 ## Setup
 
@@ -61,12 +62,16 @@ gitignored. Design details live in code comments.
 - Mapper 69: NSFs with Init/Play in `$E000-$FFFF` are rejected.
 - Expansion-chip ROMs on real hardware need a cart with that chip (EverDrive, PowerPak).
 - NSFe metadata (per-track titles, playlists) is ignored.
+- The oscilloscope draws stylized waveforms from APU register writes, which the converter
+  captures by patching the NSF's code. Envelope volume decay, length counters and DMC
+  sample content are not tracked. If the code can't be patched safely, Select does nothing.
 
 ## Roadmap
 
 - On-screen track list.
 - Remaining expansion-chip mappers, dynamic bankswitch on them.
-- NSFe metadata, audio visualizer.
+- NSFe metadata.
+- Oscilloscope for expansion-chip channels.
 
 ## License
 

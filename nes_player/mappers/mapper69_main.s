@@ -179,6 +179,11 @@ status_changed:    .res 1
 
 .segment "CODE"
 
+; No oscilloscope screen on this target: ppu.s/song.s read the selected
+; screen's PPUCTRL bits from here, always 0 (main screen).
+.export screen_ctrl
+screen_ctrl: .byte 0
+
 ; Dummy - see the ZEROPAGE segment comment above. core/ppu.s imports this
 ; unconditionally too (upload_image's dead branch reads nsf_bankswitch_init+6
 ; to restore Mapper 31's register 6 after showing the image bank - not
