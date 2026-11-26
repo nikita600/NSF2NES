@@ -122,7 +122,8 @@ public static partial class Converter
             var palLab = PalLab(bgPals, backdrop);
             var bgIdx = RenderBackground(targetLab, blkAssign, palLab, W, H, bw, o.Dither, o.DitherStrength, tint);
 
-            if (o.NoSprites || o.MaxSprites <= 0) { chosenUnits = null; break; }
+            // tint picks its sprites after the final render (FitTintSprites)
+            if (o.NoSprites || o.MaxSprites <= 0 || tint) { chosenUnits = null; break; }
 
             // per-pixel background error
             var pxCost = new double[W * H];
@@ -305,6 +306,11 @@ public static partial class Converter
             SprImage = sprImage, SprAlpha = sprAlpha,
         };
 
+        byte[][] tintPats = null;
+        if (tint && !o.NoSprites && o.MaxSprites > 0)
+            (chosenUnits, chosenPal, sprPalettes, tintPats) =
+                FitTintSprites(targetLab, blkAssign, bgPals, backdrop, W, bw, tw, th, sh, o);
+
         if (chosenUnits != null)
         {
             // recompute background cost against the final background
@@ -323,9 +329,9 @@ public static partial class Converter
                 int u = chosenUnits[k];
                 var p = sprPalettes[chosenPal[k]];
                 int y0 = (u / tw) * sh, x0 = (u % tw) * 8;
-                var pat = new byte[npxUnit];
-                bool any = false;
-                for (int j = 0; j < npxUnit; j++)
+                var pat = tintPats?[k] ?? new byte[npxUnit];
+                bool any = tintPats != null;
+                for (int j = 0; j < npxUnit && tintPats == null; j++)
                 {
                     int px = (y0 + j / 8) * W + x0 + (j % 8);
                     int c = qu[px];

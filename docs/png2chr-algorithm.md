@@ -43,6 +43,9 @@ is a lightness ramp of one NES hue, chosen by exhaustive search; lightness is
 dithered, hue changes only per block, with a penalty for hue seams between
 neighboring blocks. With 1 hue the whole image uses one ramp of the image's
 dominant hue.
+Tint sprites are ramps too, allocated per 8x8/8x16 unit; a sprite pixel is
+opaque only where its hue fits better than the block's, so color follows
+object contours instead of the block grid.
 Background palette 0 is fixed to the text grays `$00/$10/$30` (font in color 3,
 white) via `Options.FixedBgPalettes`: blocks may use it, but it is never refit.
 

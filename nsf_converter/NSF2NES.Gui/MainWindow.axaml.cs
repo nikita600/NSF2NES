@@ -330,7 +330,10 @@ public partial class MainWindow : Window
 
         try
         {
-            (PreviewImages images, Png2Chr.ConvertResult result) = await Task.Run(() => RenderPreview(imagePath, settings));
+            string[] spr = ((PreviewSpritesBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "16x8").Split('x');
+            int maxSprites = int.Parse(spr[0]), spriteHeight = int.Parse(spr[1]);
+            (PreviewImages images, Png2Chr.ConvertResult result) =
+                await Task.Run(() => RenderPreview(imagePath, settings, maxSprites, spriteHeight));
             _previewImages = images;
             UpdatePreviewImageControl();
             UpdatePreviewPalette(result);
@@ -373,9 +376,13 @@ public partial class MainWindow : Window
     // Renders every stage Converter.Run produces (see NSF2NES.Png2Chr.ConvertResult):
     // the fitted source, the background-only render, the sprite-only render, and
     // the final background+sprite composite.
-    private static (PreviewImages Images, Png2Chr.ConvertResult Result) RenderPreview(string imagePath, ImageSettings settings)
+    // maxSprites/spriteHeight override the ROM budget to try larger sprite layers.
+    private static (PreviewImages Images, Png2Chr.ConvertResult Result) RenderPreview(
+        string imagePath, ImageSettings settings, int maxSprites, int spriteHeight)
     {
         Png2Chr.Options options = ImageIncGenerator.BuildOptions(imagePath, settings);
+        options.MaxSprites = maxSprites;
+        options.SpriteHeight = spriteHeight;
 
         Png2Chr.ConvertResult result = Png2Chr.Converter.Run(options);
         var images = new PreviewImages(

@@ -224,6 +224,135 @@ public static partial class Converter
         return assign;
     }
 
+    /// <summary>
+    /// Tint-mode sprite layer: color accents that follow object contours, not the 16x16 grid.
+    /// Sprite palettes are hue ramps too. A sprite pixel is opaque only where the target is
+    /// modeled better by the sprite's ramp than by its block's background ramp (same
+    /// <see cref="RampCost"/> model, so the decision is by hue, not by dither noise); opaque
+    /// pixels dither lightness within the ramp like the background. Allocation is per unit
+    /// (one 8x8 or 8x16 sprite), greedy by gain, within the OAM and per-scanline budgets.
+    /// Returns units, their palette, the palettes, and each unit's pattern (0 = transparent).
+    /// </summary>
+    static (int[] units, int[] pal, List<int[]> pals, byte[][] pats) FitTintSprites(
+        double[] targetLab, int[] blkAssign, int[][] bgPals, int backdrop,
+        int W, int bw, int tw, int th, int sh, Options o)
+    {
+        int H = th * 8, nUnits = th / (sh / 8) * tw, npx = 8 * sh;
+        int nr = TintRamps.Length;
+
+        var bgLab = bgPals.Select(p => p.Append(backdrop)
+            .Select(c => NesPalette.UsableLab[c]).OrderBy(c => c[0]).ToArray()).ToArray();
+        var sprLab = TintRamps.Select(r => r.cols
+            .Select(c => NesPalette.UsableLab[c]).OrderBy(c => c[0]).ToArray()).ToArray();
+
+        // per pixel: background cost; per unit and ramp: gain = sum of positive
+        // (background - sprite) cost over the unit's pixels
+        var bgCost = new double[W * H];
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+            {
+                int i = y * W + x;
+                bgCost[i] = RampCost(targetLab[i * 3], targetLab[i * 3 + 1] * ChromaBoost,
+                    targetLab[i * 3 + 2] * ChromaBoost, bgLab[blkAssign[(y / 16) * bw + (x / 16)]]);
+            }
+
+        var gain = new double[nUnits][];
+        for (int u = 0; u < nUnits; u++)
+        {
+            gain[u] = new double[nr];
+            int y0 = (u / tw) * sh, x0 = (u % tw) * 8;
+            if (y0 == 0) continue; // OAM y is stored minus 1: no sprite on scanline 0
+            for (int j = 0; j < npx; j++)
+            {
+                int i = (y0 + j / 8) * W + x0 + (j % 8);
+                double l = targetLab[i * 3], a = targetLab[i * 3 + 1] * ChromaBoost, b = targetLab[i * 3 + 2] * ChromaBoost;
+                for (int r = 0; r < nr; r++)
+                {
+                    double g = bgCost[i] - RampCost(l, a, b, sprLab[r]);
+                    if (g > 0) gain[u][r] += g;
+                }
+            }
+        }
+
+        // Sprite palettes: greedily add the ramp that most raises the value of the
+        // best MaxSprites units (each unit taking its best ramp in the set).
+        var chosen = new List<int>();
+        double Value(List<int> set)
+        {
+            var best = new double[nUnits];
+            for (int u = 0; u < nUnits; u++)
+                foreach (int r in set) best[u] = Math.Max(best[u], gain[u][r]);
+            return best.OrderByDescending(v => v).Take(o.MaxSprites).Sum();
+        }
+        double cur = 0;
+        while (chosen.Count < o.SprPalettes)
+        {
+            int bestR = -1;
+            double bestV = cur;
+            for (int r = 0; r < nr; r++)
+            {
+                if (chosen.Contains(r)) continue;
+                chosen.Add(r);
+                double v = Value(chosen);
+                chosen.RemoveAt(chosen.Count - 1);
+                if (v > bestV) { bestV = v; bestR = r; }
+            }
+            if (bestR < 0) break;
+            chosen.Add(bestR);
+            cur = bestV;
+        }
+        if (chosen.Count == 0) return (null, null, null, null);
+
+        // units: greedy by gain within the OAM and per-scanline budgets
+        var unitPal = new int[nUnits];
+        var unitGain = new double[nUnits];
+        for (int u = 0; u < nUnits; u++)
+            for (int k = 0; k < chosen.Count; k++)
+                if (gain[u][chosen[k]] > unitGain[u]) { unitGain[u] = gain[u][chosen[k]]; unitPal[u] = k; }
+
+        var rowUsed = new int[th];
+        var units = new List<int>();
+        foreach (int u in Enumerable.Range(0, nUnits).OrderByDescending(u => unitGain[u]))
+        {
+            if (units.Count >= o.MaxSprites || unitGain[u] <= o.MinGain) break;
+            int r0 = (u / tw) * (sh / 8);
+            bool ok = true;
+            for (int r = r0; r < r0 + sh / 8; r++)
+                if (o.MaxPerScanline > 0 && rowUsed[r] >= o.MaxPerScanline) ok = false;
+            if (!ok) continue;
+            for (int r = r0; r < r0 + sh / 8; r++) rowUsed[r]++;
+            units.Add(u);
+        }
+        if (units.Count == 0) return (null, null, null, null);
+
+        // patterns: opaque where the sprite ramp wins, color by Bayer-dithered lightness
+        var pats = new byte[units.Count][];
+        for (int k = 0; k < units.Count; k++)
+        {
+            int u = units[k];
+            int r = chosen[unitPal[u]];
+            double[][] lab = TintRamps[r].cols.Select(c => NesPalette.UsableLab[c]).ToArray();
+            double spread = Math.Max(1, (lab.Max(c => c[0]) - lab.Min(c => c[0])) / 2);
+            int y0 = (u / tw) * sh, x0 = (u % tw) * 8;
+            var pat = new byte[npx];
+            for (int j = 0; j < npx; j++)
+            {
+                int x = x0 + (j % 8), y = y0 + j / 8, i = y * W + x;
+                double l = targetLab[i * 3], a = targetLab[i * 3 + 1] * ChromaBoost, b = targetLab[i * 3 + 2] * ChromaBoost;
+                if (RampCost(l, a, b, sprLab[r]) >= bgCost[i]) continue;
+                double ld = l + (Bayer4[(y & 3) * 4 + (x & 3)] - 0.5) * spread * o.DitherStrength;
+                int bk = 0;
+                for (int s = 1; s < 3; s++)
+                    if (Math.Abs(ld - lab[s][0]) < Math.Abs(ld - lab[bk][0])) bk = s;
+                pat[j] = (byte)(bk + 1);
+            }
+            pats[k] = pat;
+        }
+
+        return (units.ToArray(), units.Select(u => unitPal[u]).ToArray(),
+                chosen.Select(r => TintRamps[r].cols).ToList(), pats);
+    }
+
     // Squared error of the dithered mix: mean-color error plus the mix's own
     // variance t(1-t)*gap^2, so wide gaps between ramp levels (coarse noise) cost more.
     static double RampCost(double l, double a, double b, double[][] ramp)

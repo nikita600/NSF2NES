@@ -98,6 +98,14 @@
                         <Slider x:Name="PreviewStrengthSlider" Minimum="0.1" Maximum="1" Value="1"
                                 TickFrequency="0.05" IsSnapToTickEnabled="True" Width="160" VerticalAlignment="Center" />
                         <TextBlock x:Name="PreviewStrengthText" VerticalAlignment="Center" MinWidth="32" />
+                        <TextBlock Text="Sprites:" VerticalAlignment="Center" Margin="8,0,0,0" />
+                        <ComboBox x:Name="PreviewSpritesBox" SelectedIndex="0" MinWidth="150"
+                                  ToolTip.Tip="Preview only: ROM builds always use 16 (image bank size)">
+                            <ComboBoxItem Content="16 (ROM)" Tag="16x8" />
+                            <ComboBoxItem Content="32, 8x8" Tag="32x8" />
+                            <ComboBoxItem Content="64, 8x8" Tag="64x8" />
+                            <ComboBoxItem Content="64, 8x16" Tag="64x16" />
+                        </ComboBox>
                     </StackPanel>
                 </Grid>
 
