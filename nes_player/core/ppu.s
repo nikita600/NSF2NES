@@ -36,7 +36,7 @@
 ; background tiles it's meant to sit on top of. IMAGE_ROW has the same
 ; C#/asm-must-match requirement, for the same reason (BuildOam's screenY).
 ;
-; song.s's song/artist/copyright text lives in rows 1/3/5 (top-left) and
+; song.s's song/artist/copyright text lives in rows 1/3/5 (top) and
 ; TRACK/TIME in rows 26/28 (bottom-center) - both comfortably outside this
 ; image's rows 7-22, so there's no text/image collision risk at all
 ; (unlike the old right-center placement, which shared rows with the text

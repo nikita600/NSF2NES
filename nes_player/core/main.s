@@ -102,6 +102,7 @@
 ; immediate.
 .exportzp NSF_STARTING_SONG, NSF_TOTAL_SONGS, NSF_IMAGE_BANK, NSF_IMAGE_SPR_BANK
 .export song_name_str, artist_str, copyright_str
+.exportzp SONG_NAME_COL, ARTIST_COL, COPYRIGHT_COL
 
 ; Player state machine: STOPPED holds from boot until the first Left/Right/
 ; Start press (no track has had NSF_INIT_ADDR called yet, so nmi_handler

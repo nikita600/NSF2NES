@@ -14,15 +14,16 @@ public static class Mapper31RomBuilder
     /// no-op, and no bank is reserved for it).
     /// </param>
     /// <param name="imageSettings">How the image is converted; null = color, no dither.</param>
+    /// <param name="textAlign">Alignment of the song name/artist/copyright lines (see <see cref="SongText"/>).</param>
     public static void Build(
         string repoRoot, NsfHeader header, string nsfAbsolutePath, string outputPath, string? imagePath = null,
-        ImageSettings? imageSettings = null)
+        ImageSettings? imageSettings = null, TextAlign textAlign = TextAlign.Left)
     {
         string nesPlayerDir = Path.Combine(repoRoot, "nes_player");
         long nsfDataLength = new FileInfo(nsfAbsolutePath).Length - NsfHeader.HeaderSize;
         bool hasImage = imagePath is not null;
 
-        string songInc = SongIncGenerator.Generate(header, nsfAbsolutePath, nsfDataLength, hasImage);
+        string songInc = SongIncGenerator.Generate(header, nsfAbsolutePath, nsfDataLength, hasImage, textAlign);
         File.WriteAllText(Path.Combine(nesPlayerDir, "core", "song.inc"), songInc);
 
         int pad = SongIncGenerator.PadLength(header.LoadAddress);

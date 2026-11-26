@@ -18,7 +18,6 @@ internal sealed partial class PlayerScreen
 
     private const int Cols = 32;
     private const int Rows = 30;
-    private const int TextCol = 1;
     private const int StatusRow = 24;
     private const int TrackRow = 26;
     private const int TimerRow = 28;
@@ -59,13 +58,13 @@ internal sealed partial class PlayerScreen
         return new PlayerScreen([.. tiles]);
     }
 
-    public Png2Chr.Image Render(NsfHeader? header, Png2Chr.Image? image)
+    public Png2Chr.Image Render(NsfHeader? header, TextAlign textAlign, Png2Chr.Image? image)
     {
         var nt = new byte[Cols * Rows];
 
-        Print(nt, 1, TextCol, header?.SongName ?? "SONG TITLE");
-        Print(nt, 3, TextCol, header?.Artist ?? "ARTIST");
-        Print(nt, 5, TextCol, header?.Copyright ?? "COPYRIGHT");
+        PrintSongText(nt, 1, header?.SongName ?? "SONG TITLE", textAlign);
+        PrintSongText(nt, 3, header?.Artist ?? "ARTIST", textAlign);
+        PrintSongText(nt, 5, header?.Copyright ?? "COPYRIGHT", textAlign);
 
         Print(nt, StatusRow, CenterCol - 5 / 2, "STOP ");
 
@@ -95,6 +94,9 @@ internal sealed partial class PlayerScreen
 
     // decimal.s print_decimal: zero-padded to 2 digits below 100.
     private static string Decimal(int value) => value < 100 ? value.ToString("00") : value.ToString();
+
+    private static void PrintSongText(byte[] nt, int row, string text, TextAlign align) =>
+        Print(nt, row, SongText.Column(text, align), text);
 
     // Same bytes SongIncGenerator emits, same folding as ppu.s ascii_to_tile.
     // Writes run on through the nametable like PPUDATA auto-increment does.

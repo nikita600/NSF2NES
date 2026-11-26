@@ -9,7 +9,7 @@
     <Grid Margin="12" ColumnDefinitions="*,16,400">
 
         <!-- Left: input/output, image settings and preview, convert + log -->
-        <Grid Grid.Column="0" RowDefinitions="Auto,Auto,Auto,Auto,*,Auto,110">
+        <Grid Grid.Column="0" RowDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto,110">
 
             <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto">
                 <TextBlock Grid.Row="0" Grid.Column="0" Text="Input NSF:" VerticalAlignment="Center" Margin="0,0,8,4" />
@@ -26,7 +26,22 @@
             <TextBlock Grid.Row="1" x:Name="NsfInfoText" Margin="0,8,0,0" Opacity="0.75" TextWrapping="Wrap"
                        FontFamily="Consolas,Menlo,monospace" />
 
-            <Grid Grid.Row="2" Margin="0,12,0,0" ColumnDefinitions="Auto,*,Auto,Auto">
+            <Grid Grid.Row="2" Margin="0,12,0,0" ColumnDefinitions="Auto,*,16,Auto,Auto" RowDefinitions="Auto,Auto,Auto">
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="Title:" VerticalAlignment="Center" Margin="0,0,8,4" />
+                <TextBox Grid.Row="0" Grid.Column="1" x:Name="TitleBox" MaxLength="31" Margin="0,0,0,4" />
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="Artist:" VerticalAlignment="Center" Margin="0,0,8,4" />
+                <TextBox Grid.Row="1" Grid.Column="1" x:Name="ArtistBox" MaxLength="31" Margin="0,0,0,4" />
+                <TextBlock Grid.Row="2" Grid.Column="0" Text="Copyright:" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBox Grid.Row="2" Grid.Column="1" x:Name="CopyrightBox" MaxLength="31" />
+                <TextBlock Grid.Row="0" Grid.Column="3" Text="Align:" VerticalAlignment="Center" Margin="0,0,8,4" />
+                <ComboBox Grid.Row="0" Grid.Column="4" x:Name="TextAlignBox" SelectedIndex="0" MinWidth="100" Margin="0,0,0,4">
+                    <ComboBoxItem Content="Left" />
+                    <ComboBoxItem Content="Center" />
+                    <ComboBoxItem Content="Right" />
+                </ComboBox>
+            </Grid>
+
+            <Grid Grid.Row="3" Margin="0,12,0,0" ColumnDefinitions="Auto,*,Auto,Auto">
                 <TextBlock Grid.Column="0" Text="Image:" VerticalAlignment="Center" Margin="0,0,8,0" />
                 <TextBox Grid.Column="1" x:Name="ImagePathBox" Margin="0,0,8,0"
                          PlaceholderText="Optional 128x128 PNG shown in the player" />
@@ -34,7 +49,7 @@
                 <Button Grid.Column="3" x:Name="ClearImageButton" Content="Clear" />
             </Grid>
 
-            <WrapPanel Grid.Row="3" Margin="0,8,0,0" Orientation="Horizontal">
+            <WrapPanel Grid.Row="4" Margin="0,8,0,0" Orientation="Horizontal">
                 <TextBlock Text="Mode:" VerticalAlignment="Center" Margin="0,0,8,0" />
                 <ComboBox x:Name="ImageModeBox" SelectedIndex="0" MinWidth="120" Margin="0,0,16,4">
                     <ComboBoxItem Content="Color" Tag="0" />
@@ -55,7 +70,7 @@
                 <TextBlock x:Name="ImageStrengthText" VerticalAlignment="Center" MinWidth="32" Margin="8,0,0,0" />
             </WrapPanel>
 
-            <Grid Grid.Row="4" Margin="0,8,0,0" ColumnDefinitions="*,12,Auto" RowDefinitions="Auto,*">
+            <Grid Grid.Row="5" Margin="0,8,0,0" ColumnDefinitions="*,12,Auto" RowDefinitions="Auto,*">
                 <ListBox Grid.Row="0" Grid.Column="0" x:Name="StageList" Margin="0,0,0,4" SelectionMode="Single">
                     <ListBox.ItemsPanel>
                         <ItemsPanelTemplate>
@@ -82,29 +97,26 @@
                 </StackPanel>
             </Grid>
 
-            <StackPanel Grid.Row="5" Orientation="Horizontal" Margin="0,12,0,8" Spacing="8">
+            <StackPanel Grid.Row="6" Orientation="Horizontal" Margin="0,12,0,8" Spacing="8">
                 <Button x:Name="ConvertButton" Content="Convert" FontWeight="Bold" Padding="16,6" />
                 <TextBlock x:Name="StatusText" VerticalAlignment="Center" Opacity="0.7" />
             </StackPanel>
 
-            <TextBox Grid.Row="6" x:Name="LogBox"
+            <TextBox Grid.Row="7" x:Name="LogBox"
                      IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
                      FontFamily="Consolas,Menlo,monospace"
                      VerticalContentAlignment="Top"
                      ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Auto" />
         </Grid>
 
-        <!-- Right: mock of the player's boot screen, with and without the image -->
-        <Grid Grid.Column="2" RowDefinitions="Auto,*,Auto,*">
-            <TextBlock Grid.Row="0" x:Name="WithImageLabel" Text="Player with image" FontWeight="SemiBold" Margin="0,0,0,4" />
-            <Border Grid.Row="1" BorderBrush="Gray" BorderThickness="1" Margin="0,0,0,12" Background="Black">
-                <Image x:Name="ScreenWithImage" Stretch="Uniform" RenderOptions.BitmapInterpolationMode="None" />
+        <!-- Right: mock of the player's boot screen as the ROM will show it -->
+        <StackPanel Grid.Column="2" VerticalAlignment="Center">
+            <TextBlock x:Name="ScreenLabel" Text="Player screen" FontWeight="SemiBold" Margin="0,0,0,4"
+                       HorizontalAlignment="Center" />
+            <Border BorderBrush="Gray" BorderThickness="1" Background="Black">
+                <Image x:Name="ScreenImage" Stretch="Uniform" RenderOptions.BitmapInterpolationMode="None" />
             </Border>
-            <TextBlock Grid.Row="2" Text="Player without image" FontWeight="SemiBold" Margin="0,0,0,4" />
-            <Border Grid.Row="3" BorderBrush="Gray" BorderThickness="1" Background="Black">
-                <Image x:Name="ScreenWithoutImage" Stretch="Uniform" RenderOptions.BitmapInterpolationMode="None" />
-            </Border>
-        </Grid>
+        </StackPanel>
 
     </Grid>
 

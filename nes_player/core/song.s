@@ -4,11 +4,11 @@
 .include "ppu_regs.inc"
 
 ; Layout: 1-tile margin from every screen edge (32x30 tiles). Song/artist/
-; copyright top-left (rows 1/3/5, TEXT_COL); TRACK/TIME bottom-center (rows
+; copyright at the top (rows 1/3/5; columns from song.inc, see
+; NSF2NES.Core/SongText.cs for the alignment); TRACK/TIME bottom-center (rows
 ; 26/28, their own *_COL below) - see core/ppu.s (IMAGE_ROW/IMAGE_COL, rows
 ; 7-22) for the --image PNG this leaves the whole vertical middle of the
 ; screen free for.
-TEXT_COL  = 1
 TRACK_ROW = 26
 TIMER_ROW = TRACK_ROW + 2 ; leaves one blank row, same spacing as the
                           ; song/artist/copyright block above (rows 1/3/5)
@@ -45,6 +45,7 @@ STATUS_COL = SCREEN_CENTER_COL - (STATUS_TEXT_WIDTH / 2)
 .importzp TRACK_COL ; computed in main.s - see its own comment for why
 .importzp PLAYER_STOPPED, PLAYER_PLAYING
 .import song_name_str, artist_str, copyright_str
+.importzp SONG_NAME_COL, ARTIST_COL, COPYRIGHT_COL
 .import ppu_goto, print_string, ascii_to_tile, enable_rendering, wait_vblank
 .import set_ppu_ctrl
 .import print_decimal
@@ -66,7 +67,7 @@ status_stop_label: .byte "STOP ", 0
 ; number, drawn separately by draw_track_number, changes on a track switch).
 .proc print_song_info
     lda #1
-    ldx #TEXT_COL
+    ldx #SONG_NAME_COL
     jsr ppu_goto
     lda #<song_name_str
     sta str_ptr_lo
@@ -75,7 +76,7 @@ status_stop_label: .byte "STOP ", 0
     jsr print_string
 
     lda #3
-    ldx #TEXT_COL
+    ldx #ARTIST_COL
     jsr ppu_goto
     lda #<artist_str
     sta str_ptr_lo
@@ -84,7 +85,7 @@ status_stop_label: .byte "STOP ", 0
     jsr print_string
 
     lda #5
-    ldx #TEXT_COL
+    ldx #COPYRIGHT_COL
     jsr ppu_goto
     lda #<copyright_str
     sta str_ptr_lo

@@ -49,6 +49,10 @@ public partial class MainWindow : Window
         ConvertButton.Click += OnConvertClick;
 
         NsfPathBox.TextChanged += (_, _) => OnNsfPathChanged();
+        TitleBox.TextChanged += (_, _) => UpdatePlayerScreen();
+        ArtistBox.TextChanged += (_, _) => UpdatePlayerScreen();
+        CopyrightBox.TextChanged += (_, _) => UpdatePlayerScreen();
+        TextAlignBox.SelectionChanged += (_, _) => UpdatePlayerScreen();
         ImagePathBox.TextChanged += (_, _) => ScheduleImageRender();
         ImageModeBox.SelectionChanged += (_, _) => ScheduleImageRender();
         ImageDitherBox.SelectionChanged += (_, _) => ScheduleImageRender();
@@ -111,6 +115,16 @@ public partial class MainWindow : Window
         Dither: (ImageDitherBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "none",
         DitherStrength: Math.Round(ImageStrengthSlider.Value, 2),
         TintHues: Math.Max(0, ModeTag()));
+
+    private TextAlign ReadTextAlign() => (TextAlign)Math.Max(0, TextAlignBox.SelectedIndex);
+
+    // The NSF header's song info with the user's edits from the text boxes.
+    private NsfHeader? EditedHeader() => _header is null ? null : _header with
+    {
+        SongName = TitleBox.Text ?? "",
+        Artist = ArtistBox.Text ?? "",
+        Copyright = CopyrightBox.Text ?? "",
+    };
 
     private static string? NonEmpty(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
 
@@ -228,9 +242,6 @@ public partial class MainWindow : Window
                 }
 
                 NsfInfoText.Text =
-                    $"Title:     {_header.SongName}\n" +
-                    $"Artist:    {_header.Artist}\n" +
-                    $"Copyright: {_header.Copyright}\n" +
                     $"Songs:     {_header.TotalSongs} (starting at {_header.StartingSong})\n" +
                     $"Chips:     {_header.ExpansionChips}\n" +
                     $"Mapper:    {mapperText}";
@@ -241,7 +252,13 @@ public partial class MainWindow : Window
             }
         }
 
-        UpdatePlayerScreens();
+        // Reset the song info boxes to the new NSF's header; edits don't carry over.
+        TitleBox.Text = _header?.SongName ?? "";
+        ArtistBox.Text = _header?.Artist ?? "";
+        CopyrightBox.Text = _header?.Copyright ?? "";
+        TitleBox.IsEnabled = ArtistBox.IsEnabled = CopyrightBox.IsEnabled = _header is not null;
+
+        UpdatePlayerScreen();
     }
 
     // ---------------------------------------------------------------- image
@@ -297,7 +314,7 @@ public partial class MainWindow : Window
         ImageStatusText.Text = message ?? "";
         UpdateStageImage();
         UpdatePalette();
-        UpdatePlayerScreens();
+        UpdatePlayerScreen();
     }
 
     private void UpdateStageImage()
@@ -340,7 +357,7 @@ public partial class MainWindow : Window
 
     // ---------------------------------------------------------------- player preview
 
-    private void UpdatePlayerScreens()
+    private void UpdatePlayerScreen()
     {
         if (_playerScreen is null)
         {
@@ -351,12 +368,11 @@ public partial class MainWindow : Window
         bool imageSupported = _mapper is not TargetMapper.Mapper69Sunsoft5B;
         Png2Chr.Image? image = imageSupported ? _imageResult?.FinalImage : null;
 
-        WithImageLabel.Text = !imageSupported ? "Player with image (not supported on mapper 69)"
-            : _imageResult is null ? "Player with image (no image)"
-            : "Player with image";
+        ScreenLabel.Text = imageSupported || _imageResult is null
+            ? "Player screen"
+            : "Player screen (image not supported on mapper 69)";
 
-        ScreenWithImage.Source = ToBitmap(_playerScreen.Render(_header, image));
-        ScreenWithoutImage.Source = ToBitmap(_playerScreen.Render(_header, null));
+        ScreenImage.Source = ToBitmap(_playerScreen.Render(EditedHeader(), ReadTextAlign(), image));
     }
 
     // ---------------------------------------------------------------- convert
@@ -388,6 +404,7 @@ public partial class MainWindow : Window
 
         string? imagePath = NonEmpty(ImagePathBox.Text);
         ImageSettings imageSettings = ReadImageSettings();
+        SongInfo songInfo = new(TitleBox.Text ?? "", ArtistBox.Text ?? "", CopyrightBox.Text ?? "", ReadTextAlign());
         string repoRoot = _repoRoot;
 
         _isConverting = true;
@@ -396,20 +413,28 @@ public partial class MainWindow : Window
         StatusText.Text = "Converting…";
 
         // Background thread: the builders shell out to ca65/ld65 and block on exit.
-        bool ok = await Task.Run(() => ConvertOne(inputPath, outputPath, repoRoot, imagePath, imageSettings));
+        bool ok = await Task.Run(() => ConvertOne(inputPath, outputPath, repoRoot, imagePath, imageSettings, songInfo));
 
         StatusText.Text = ok ? $"Done: {outputPath}" : "Failed, see log.";
         ConvertButton.IsEnabled = true;
         _isConverting = false;
     }
 
-    private bool ConvertOne(string inputPath, string outputPath, string repoRoot, string? imagePath, ImageSettings imageSettings)
+    private readonly record struct SongInfo(string Title, string Artist, string Copyright, TextAlign Align);
+
+    private bool ConvertOne(
+        string inputPath, string outputPath, string repoRoot, string? imagePath, ImageSettings imageSettings, SongInfo songInfo)
     {
         NsfHeader header;
         TargetMapper mapper;
         try
         {
-            header = NsfHeader.Parse(File.ReadAllBytes(inputPath));
+            header = NsfHeader.Parse(File.ReadAllBytes(inputPath)) with
+            {
+                SongName = songInfo.Title,
+                Artist = songInfo.Artist,
+                Copyright = songInfo.Copyright,
+            };
             mapper = MapperSelector.Select(header.ExpansionChips);
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPath))!);
         }
@@ -426,14 +451,15 @@ public partial class MainWindow : Window
             switch (mapper)
             {
                 case TargetMapper.Mapper31Nsf:
-                    Mapper31RomBuilder.Build(repoRoot, header, Path.GetFullPath(inputPath), outputPath, imagePath, imageSettings);
+                    Mapper31RomBuilder.Build(
+                        repoRoot, header, Path.GetFullPath(inputPath), outputPath, imagePath, imageSettings, songInfo.Align);
                     break;
                 case TargetMapper.Mapper69Sunsoft5B:
                     if (imagePath is not null)
                     {
                         Log("Image is not supported on the Mapper 69 (Sunsoft 5B) target yet; ignoring.");
                     }
-                    Mapper69RomBuilder.Build(repoRoot, header, Path.GetFullPath(inputPath), outputPath);
+                    Mapper69RomBuilder.Build(repoRoot, header, Path.GetFullPath(inputPath), outputPath, songInfo.Align);
                     break;
                 default:
                     Log($"ROM generation for mapper {(int)mapper} ({mapper}) is not implemented yet.");

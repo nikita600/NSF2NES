@@ -25,7 +25,7 @@ public static class SongIncGenerator
     /// </param>
     /// <param name="nsfDataLength">Length of the NSF file's data past its 128-byte header.</param>
     /// <param name="hasImage">See <see cref="Mapper31CfgGenerator.BankLayout.Compute"/> - must match the value passed to <see cref="Mapper31CfgGenerator.Generate"/> for the same build.</param>
-    public static string Generate(NsfHeader header, string nsfAbsolutePath, long nsfDataLength, bool hasImage)
+    public static string Generate(NsfHeader header, string nsfAbsolutePath, long nsfDataLength, bool hasImage, TextAlign textAlign = TextAlign.Left)
     {
         int pad = PadLength(header.LoadAddress);
         var layout = Mapper31CfgGenerator.BankLayout.Compute(pad, nsfDataLength, hasImage);
@@ -91,31 +91,19 @@ public static class SongIncGenerator
         sb.AppendLine($"NSF_PLAY_NEEDS_REG7_SWAP = {(playEntersDriverSlot ? 1 : 0)}");
         sb.AppendLine($"NSF_IMAGE_BANK    = {imageBankIndex}");
         sb.AppendLine($"NSF_IMAGE_SPR_BANK = {imageSprBankIndex}");
+        SongText.AppendColumns(sb, header, textAlign);
         sb.AppendLine();
         sb.AppendLine(".segment \"CODE\"");
         sb.AppendLine(".export nsf_bankswitch_init");
         sb.AppendLine("nsf_bankswitch_init:");
         sb.AppendLine($"    .byte {string.Join(", ", bankswitchInit)}");
         sb.AppendLine();
-        AppendStringLabel(sb, "song_name_str", header.SongName);
-        AppendStringLabel(sb, "artist_str", header.Artist);
-        AppendStringLabel(sb, "copyright_str", header.Copyright);
+        SongText.AppendStrings(sb, header);
         sb.AppendLine();
         sb.AppendLine(".segment \"NSFDATA\"");
         sb.AppendLine($"    .res {pad}, 0 ; load-address padding, see PadLength");
         sb.AppendLine($"    .incbin \"{incbinPath}\", $80");
 
         return sb.ToString();
-    }
-
-    // Emitted as raw byte values (not a ca65 string literal) so arbitrary
-    // header bytes - including ones core/main.s's font can't render - never
-    // risk breaking the assembler; ascii_to_tile falls back to a blank tile
-    // for anything it doesn't recognize at runtime.
-    private static void AppendStringLabel(StringBuilder sb, string label, string text)
-    {
-        sb.AppendLine($"{label}:");
-        IEnumerable<byte> bytes = System.Text.Encoding.ASCII.GetBytes(text).Append((byte)0);
-        sb.AppendLine($"    .byte {string.Join(", ", bytes)}");
     }
 }

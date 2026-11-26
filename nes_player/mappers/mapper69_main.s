@@ -55,6 +55,7 @@
 .exportzp NSF_STARTING_SONG, NSF_TOTAL_SONGS
 .exportzp NSF69_BANK9, NSF69_BANKA, NSF69_BANKB ; mapper69_s5b.s
 .export song_name_str, artist_str, copyright_str
+.exportzp SONG_NAME_COL, ARTIST_COL, COPYRIGHT_COL
 
 PLAYER_STOPPED = 0
 PLAYER_PLAYING = 1

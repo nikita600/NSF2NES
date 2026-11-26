@@ -28,7 +28,7 @@ public static class Mapper69SongIncGenerator
 
     /// <param name="nsfAbsolutePath">Absolute path to the source .nsf file, embedded verbatim via .incbin.</param>
     /// <param name="nsfDataLength">Length of the NSF file's data past its 128-byte header.</param>
-    public static string Generate(NsfHeader header, string nsfAbsolutePath, long nsfDataLength)
+    public static string Generate(NsfHeader header, string nsfAbsolutePath, long nsfDataLength, TextAlign textAlign = TextAlign.Left)
     {
         // $E000-$FFFF is hardwired by real FME-7/5B hardware to always show
         // this driver's own fixed bank - there is no register that could
@@ -73,6 +73,7 @@ public static class Mapper69SongIncGenerator
         sb.AppendLine($"NSF_INIT_ADDR     = ${header.InitAddress:X4}");
         sb.AppendLine($"NSF_PLAY_ADDR     = ${header.PlayAddress:X4}");
         sb.AppendLine($"NSF_PRG_ROM_UNITS = {layout.PrgRomUnits}");
+        SongText.AppendColumns(sb, header, textAlign);
         sb.AppendLine();
         sb.AppendLine("; Init-time FME-7 PRG bank numbers (mapper69_s5b.s, mapper69_init) - see this");
         sb.AppendLine("; file's own header comment for why the whole NSFDATA blob below, not just");
@@ -81,9 +82,7 @@ public static class Mapper69SongIncGenerator
         sb.AppendLine($"NSF69_BANKA = {bankA}");
         sb.AppendLine($"NSF69_BANKB = {bankB}");
         sb.AppendLine();
-        AppendStringLabel(sb, "song_name_str", header.SongName);
-        AppendStringLabel(sb, "artist_str", header.Artist);
-        AppendStringLabel(sb, "copyright_str", header.Copyright);
+        SongText.AppendStrings(sb, header);
         sb.AppendLine();
         sb.AppendLine(".segment \"NSFDATA\"");
         sb.AppendLine($"    .res {pad}, 0 ; load-address padding, see SongIncGenerator.PadLength");
@@ -111,15 +110,5 @@ public static class Mapper69SongIncGenerator
         }
 
         return loPage / 2;
-    }
-
-    // Same raw-byte approach as SongIncGenerator.AppendStringLabel - see
-    // there for why (arbitrary header bytes must never risk breaking the
-    // assembler).
-    private static void AppendStringLabel(StringBuilder sb, string label, string text)
-    {
-        sb.AppendLine($"{label}:");
-        IEnumerable<byte> bytes = Encoding.ASCII.GetBytes(text).Append((byte)0);
-        sb.AppendLine($"    .byte {string.Join(", ", bytes)}");
     }
 }
