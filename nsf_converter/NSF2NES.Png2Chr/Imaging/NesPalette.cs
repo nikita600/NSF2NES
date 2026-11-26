@@ -29,6 +29,13 @@ public static class NesPalette
     /// </summary>
     public static readonly int[] Usable = BuildUsable();
 
+    /// <summary>
+    /// Usable indices of the four neutral grays ($0F, $00, $10, $30). With a $0F backdrop
+    /// the other three fit in one background palette, so a grayscale image has no
+    /// per-block palette limits at all.
+    /// </summary>
+    public static readonly int[] Grays = { IndexOfMaster(0x0F), IndexOfMaster(0x00), IndexOfMaster(0x10), IndexOfMaster(0x30) };
+
     public static readonly double[][] UsableRgb;
     public static readonly double[][] UsableLab;
     /// <summary>dE76^2 between allowed colors.</summary>

@@ -42,9 +42,44 @@ public partial class MainWindow : Window
         RefreshCeilingButton.Click += OnRefreshCeilingClick;
         CeilingStageList.SelectionChanged += (_, _) => UpdateCeilingImageControl();
         CeilingStageList.SelectedIndex = 3;
+        WireImageSettings(ImageGrayscaleBox, ImageDitherBox, ImageStrengthSlider, ImageStrengthText);
+        WireImageSettings(PreviewGrayscaleBox, PreviewDitherBox, PreviewStrengthSlider, PreviewStrengthText);
 
         AddHandler(DragDrop.DropEvent, OnDrop);
     }
+
+    // Same control set on the Convert and Image preview tabs. Turning grayscale on
+    // switches "None" to ordered dither, which the four grays need for mid-tones.
+    private static void WireImageSettings(CheckBox grayscale, ComboBox dither, Slider strength, TextBlock strengthText)
+    {
+        void Sync()
+        {
+            strength.IsEnabled = dither.SelectedIndex > 0;
+            strengthText.Text = strength.Value.ToString("0.00");
+        }
+
+        grayscale.Click += (_, _) =>
+        {
+            if (grayscale.IsChecked == true && dither.SelectedIndex == 0)
+            {
+                dither.SelectedIndex = 2;
+            }
+        };
+        dither.SelectionChanged += (_, _) => Sync();
+        strength.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == Slider.ValueProperty)
+            {
+                Sync();
+            }
+        };
+        Sync();
+    }
+
+    private static ImageSettings ReadImageSettings(CheckBox grayscale, ComboBox dither, Slider strength) => new(
+        Grayscale: grayscale.IsChecked == true,
+        Dither: (dither.SelectedItem as ComboBoxItem)?.Tag as string ?? "none",
+        DitherStrength: Math.Round(strength.Value, 2));
 
     private async void OnAddFilesClick(object? sender, RoutedEventArgs e)
     {
@@ -133,13 +168,14 @@ public partial class MainWindow : Window
         string[] inputs = [.. _files];
         string? outputFolder = string.IsNullOrWhiteSpace(OutputFolderBox.Text) ? null : OutputFolderBox.Text;
         string? imagePath = string.IsNullOrWhiteSpace(ImagePathBox.Text) ? null : ImagePathBox.Text;
+        ImageSettings imageSettings = ReadImageSettings(ImageGrayscaleBox, ImageDitherBox, ImageStrengthSlider);
 
         _isConverting = true;
         ConvertButton.IsEnabled = false;
         LogBox.Text = "";
         StatusText.Text = "Converting…";
 
-        int failed = await Task.Run(() => ConvertAll(inputs, outputFolder, imagePath));
+        int failed = await Task.Run(() => ConvertAll(inputs, outputFolder, imagePath, imageSettings));
 
         StatusText.Text = failed == 0
             ? $"Done: {inputs.Length}/{inputs.Length} converted."
@@ -152,7 +188,7 @@ public partial class MainWindow : Window
     // ca65/ld65 and block on process exit (see NSF2NES.Core/ProcessRunner.cs).
     // Conversions must stay sequential - Mapper31RomBuilder.Build overwrites
     // shared files under nes_player/ (song.inc, mapper31.cfg, ...) per call.
-    private int ConvertAll(string[] inputs, string? outputFolder, string? imagePath)
+    private int ConvertAll(string[] inputs, string? outputFolder, string? imagePath, ImageSettings imageSettings)
     {
         string repoRoot;
         try
@@ -177,7 +213,7 @@ public partial class MainWindow : Window
                 ? Path.Combine(outputFolder, Path.GetFileNameWithoutExtension(inputPath) + ".nes")
                 : Path.ChangeExtension(inputPath, ".nes");
 
-            if (!ConvertOne(inputPath, outputPath, repoRoot, imagePath))
+            if (!ConvertOne(inputPath, outputPath, repoRoot, imagePath, imageSettings))
             {
                 failed++;
             }
@@ -186,7 +222,7 @@ public partial class MainWindow : Window
         return failed;
     }
 
-    private bool ConvertOne(string inputPath, string outputPath, string repoRoot, string? imagePath)
+    private bool ConvertOne(string inputPath, string outputPath, string repoRoot, string? imagePath, ImageSettings imageSettings)
     {
         byte[] data;
         try
@@ -233,7 +269,7 @@ public partial class MainWindow : Window
             switch (mapper)
             {
                 case TargetMapper.Mapper31Nsf:
-                    Mapper31RomBuilder.Build(repoRoot, header, Path.GetFullPath(inputPath), outputPath, imagePath);
+                    Mapper31RomBuilder.Build(repoRoot, header, Path.GetFullPath(inputPath), outputPath, imagePath, imageSettings);
                     break;
                 case TargetMapper.Mapper69Sunsoft5B:
                     if (imagePath is not null)
@@ -284,12 +320,13 @@ public partial class MainWindow : Window
             return;
         }
 
+        ImageSettings settings = ReadImageSettings(PreviewGrayscaleBox, PreviewDitherBox, PreviewStrengthSlider);
         RefreshPreviewButton.IsEnabled = false;
         PreviewStatusText.Text = "Rendering…";
 
         try
         {
-            (PreviewImages images, Png2Chr.ConvertResult result) = await Task.Run(() => RenderPreview(imagePath));
+            (PreviewImages images, Png2Chr.ConvertResult result) = await Task.Run(() => RenderPreview(imagePath, settings));
             _previewImages = images;
             UpdatePreviewImageControl();
             UpdatePreviewPalette(result);
@@ -327,25 +364,14 @@ public partial class MainWindow : Window
 
     private readonly record struct PreviewImages(WriteableBitmap Source, WriteableBitmap Background, WriteableBitmap Sprites, WriteableBitmap Final);
 
-    // Mirrors the options ImageIncGenerator.Generate uses to build the actual
+    // Same options ImageIncGenerator.Generate uses to build the actual
     // ROM image data, so the preview matches what upload_image (ppu.s) shows.
     // Renders every stage Converter.Run produces (see NSF2NES.Png2Chr.ConvertResult):
     // the fitted source, the background-only render, the sprite-only render, and
     // the final background+sprite composite.
-    private static (PreviewImages Images, Png2Chr.ConvertResult Result) RenderPreview(string imagePath)
+    private static (PreviewImages Images, Png2Chr.ConvertResult Result) RenderPreview(string imagePath, ImageSettings settings)
     {
-        var options = new Png2Chr.Options
-        {
-            Input = imagePath,
-            TilesW = ImageIncGenerator.ImageTilesW,
-            TilesH = ImageIncGenerator.ImageTilesH,
-            Fit = "stretch",
-            BgPalettes = ImageIncGenerator.ImageBgPalettes,
-            SprPalettes = ImageIncGenerator.ImageSprPalettes,
-            MaxSprites = ImageIncGenerator.ImageMaxSprites,
-            BgTileLimit = ImageIncGenerator.ImageBgTileLimit,
-            Backdrop = ImageIncGenerator.SharedBackdrop,
-        };
+        Png2Chr.Options options = ImageIncGenerator.BuildOptions(imagePath, settings);
 
         Png2Chr.ConvertResult result = Png2Chr.Converter.Run(options);
         var images = new PreviewImages(

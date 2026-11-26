@@ -46,7 +46,8 @@ public static class Program
                 case "--tiles-w": o.TilesW = int.Parse(Next(a)); break;
                 case "--tiles-h": o.TilesH = int.Parse(Next(a)); break;
                 case "--fit": o.Fit = Next(a); break;
-                case "--dither": o.Dither = true; break;
+                case "--dither": o.Dither = Next(a); break;
+                case "--grayscale": o.Grayscale = true; break;
                 case "--dither-strength": o.DitherStrength = double.Parse(Next(a), CultureInfo.InvariantCulture); break;
                 case "--backdrop": o.Backdrop = ParseInt(Next(a)); break;
                 case "--bg-palettes": o.BgPalettes = int.Parse(Next(a)); break;
@@ -132,8 +133,9 @@ Options:
   -o, --out <dir>          output directory (default nes_out)
   --tiles-w / --tiles-h    screen size in tiles (32 / 30)
   --fit <mode>             contain | stretch | crop | none
-  --dither                 Floyd-Steinberg on the background layer
-  --dither-strength <f>    error diffusion strength (0.85)
+  --dither <mode>          none | fs (Floyd-Steinberg) | ordered (Bayer 4x4)
+  --dither-strength <f>    dither strength (0.85)
+  --grayscale              only the four NES grays, auto-levels
   --backdrop <$0F|0x0F>    force the backdrop color
   --bg-palettes <n>        background palettes (4)
   --spr-palettes <n>       sprite palettes (4)

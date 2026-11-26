@@ -99,25 +99,31 @@ public static class ImageIncGenerator
 
     public readonly record struct Sources(string Inc, string Data);
 
-    public static Sources Generate(string? pngPath)
+    /// <summary>png2chr options for the menu image; the GUI preview uses the same ones.</summary>
+    public static Options BuildOptions(string pngPath, ImageSettings settings) => new()
+    {
+        Input = pngPath,
+        TilesW = ImageTilesW,
+        TilesH = ImageTilesH,
+        Fit = "stretch",
+        BgPalettes = ImageBgPalettes,
+        SprPalettes = ImageSprPalettes,
+        MaxSprites = ImageMaxSprites,
+        BgTileLimit = ImageBgTileLimit,
+        Backdrop = SharedBackdrop,
+        Grayscale = settings.Grayscale,
+        Dither = settings.Dither,
+        DitherStrength = settings.DitherStrength,
+    };
+
+    public static Sources Generate(string? pngPath, ImageSettings? settings = null)
     {
         if (pngPath is null)
         {
             return new Sources(RenderInc(bgTileCount: 0, bgChrPages: 0, sprChrPages: 0), RenderEmptyData());
         }
 
-        var options = new Options
-        {
-            Input = pngPath,
-            TilesW = ImageTilesW,
-            TilesH = ImageTilesH,
-            Fit = "stretch",
-            BgPalettes = ImageBgPalettes,
-            SprPalettes = ImageSprPalettes,
-            MaxSprites = ImageMaxSprites,
-            BgTileLimit = ImageBgTileLimit,
-            Backdrop = SharedBackdrop,
-        };
+        Options options = BuildOptions(pngPath, settings ?? ImageSettings.Color);
 
         ConvertResult result;
         try

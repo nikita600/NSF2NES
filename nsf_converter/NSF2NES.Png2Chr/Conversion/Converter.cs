@@ -26,13 +26,17 @@ public static partial class Converter
             targetLab[i * 3 + 2] = lab[2];
         }
 
+        // Candidate colors for every palette fit; null = all usable colors.
+        int[] cands = o.Grayscale ? NesPalette.Grays : null;
+        if (o.Grayscale) ToGrayLevels(targetLab);
+
         // nearest allowed NES color per pixel
         var qu = new int[W * H];
         for (int i = 0; i < W * H; i++)
         {
             double best = double.MaxValue;
             int bi = 0;
-            for (int c = 0; c < NU; c++)
+            foreach (int c in cands ?? AllColors)
             {
                 var pl = NesPalette.UsableLab[c];
                 double d0 = targetLab[i * 3] - pl[0];
@@ -59,7 +63,7 @@ public static partial class Converter
         }
         else
         {
-            bdCandidates = Enumerable.Range(0, NU).OrderByDescending(i => globalHist[i]).Take(6).ToList();
+            bdCandidates = (cands ?? AllColors).OrderByDescending(i => globalHist[i]).Take(6).ToList();
             int black = NesPalette.IndexOfMaster(0x0F);
             if (!bdCandidates.Contains(black)) bdCandidates.Add(black);
         }
@@ -75,7 +79,7 @@ public static partial class Converter
         var hist0 = BlockHist(qu, mask, W, bw, bh);
         foreach (int bd in bdCandidates)
         {
-            var (pals, assign, cost) = FitBackground(hist0, bd, o.BgPalettes);
+            var (pals, assign, cost) = FitBackground(hist0, bd, o.BgPalettes, cands);
             if (cost < bestCost) { bestCost = cost; backdrop = bd; bgPals = pals; blkAssign = assign; }
         }
 
@@ -99,7 +103,7 @@ public static partial class Converter
             if (it > 0)
             {
                 var hist = BlockHist(qu, mask, W, bw, bh);
-                (bgPals, blkAssign, _) = FitBackground(hist, backdrop, o.BgPalettes);
+                (bgPals, blkAssign, _) = FitBackground(hist, backdrop, o.BgPalettes, cands);
             }
 
             var palLab = PalLab(bgPals, backdrop);
@@ -155,7 +159,7 @@ public static partial class Converter
                 cbg[bi] = costBuf.ToArray();
             }
 
-            var (sPals, sAssign, sCost) = FitSprites(cu, cbg, o.SprPalettes);
+            var (sPals, sAssign, sCost) = FitSprites(cu, cbg, o.SprPalettes, cands);
 
             var gain = new double[candBlocks.Count];
             for (int i = 0; i < candBlocks.Count; i++) gain[i] = blockErrList[i] - sCost[i];
@@ -368,6 +372,32 @@ public static partial class Converter
         return res;
     }
 
+    static readonly int[] AllColors = Enumerable.Range(0, NU).ToArray();
+
+    /// <summary>4x4 Bayer thresholds in (0, 1).</summary>
+    static readonly double[] Bayer4 = new[] { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 }
+        .Select(v => (v + 0.5) / 16.0).ToArray();
+
+    /// <summary>
+    /// Drops chroma and stretches L between the 1st and 99th percentile to 0..100, so the
+    /// image uses the full black-to-white range of the four NES grays.
+    /// </summary>
+    static void ToGrayLevels(double[] lab)
+    {
+        int n = lab.Length / 3;
+        var ls = new double[n];
+        for (int i = 0; i < n; i++) ls[i] = lab[i * 3];
+        Array.Sort(ls);
+        double lo = ls[(int)(n * 0.01)], hi = ls[(int)(n * 0.99)];
+        double scale = hi - lo > 1 ? 100.0 / (hi - lo) : 1.0;
+        for (int i = 0; i < n; i++)
+        {
+            lab[i * 3] = Math.Clamp((lab[i * 3] - lo) * scale, 0, 100);
+            lab[i * 3 + 1] = 0;
+            lab[i * 3 + 2] = 0;
+        }
+    }
+
     static string Key(byte[] b)
     {
         var ch = new char[b.Length];
@@ -445,7 +475,7 @@ public static partial class Converter
     }
 
     /// <summary>k-medoids over a histogram: ncol colors with a fixed backdrop.</summary>
-    static int[] BestColorsFromHist(double[] hist, int fixedC, int ncol = 3, int iters = 10)
+    static int[] BestColorsFromHist(double[] hist, int fixedC, int ncol = 3, int iters = 10, int[]? cands = null)
     {
         double total = 0;
         foreach (double v in hist) total += v;
@@ -462,7 +492,7 @@ public static partial class Converter
         {
             double best = double.MaxValue;
             int bi = -1;
-            for (int c = 0; c < NU; c++)
+            foreach (int c in cands ?? AllColors)
             {
                 if (taken.Contains(c)) continue;
                 double s = 0;
@@ -473,7 +503,7 @@ public static partial class Converter
                 }
                 if (s < best) { best = s; bi = c; }
             }
-            if (bi < 0) bi = 0;
+            if (bi < 0) bi = fixedC >= 0 ? fixedC : 0;  // fewer candidates than ncol: repeat a color
             chosen[k] = bi;
             taken.Add(bi);
             for (int i = 0; i < NU; i++) mincost[i] = Math.Min(mincost[i], D[i][bi]);
@@ -509,7 +539,7 @@ public static partial class Converter
 
                 double best = double.MaxValue;
                 int bi = chosen[k];
-                for (int c = 0; c < NU; c++)
+                foreach (int c in cands ?? AllColors)
                 {
                     if (forbidden.Contains(c)) continue;
                     double s = 0;
@@ -545,7 +575,7 @@ public static partial class Converter
     }
 
     static (int[][] pals, int[] assign, double cost) FitBackground(
-        double[][] hist, int backdrop, int npal, int iters = 12)
+        double[][] hist, int backdrop, int npal, int[]? cands = null, int iters = 12)
     {
         int nblocks = hist.Length;
         var palettes = new List<int[]>();
@@ -560,7 +590,7 @@ public static partial class Converter
         {
             int seed = 0;
             for (int b = 1; b < nblocks; b++) if (cur[b] > cur[seed]) seed = b;
-            var cols = BestColorsFromHist(hist[seed], backdrop);
+            var cols = BestColorsFromHist(hist[seed], backdrop, cands: cands);
             palettes.Add(cols);
             var mc = PaletteMinCost(backdrop, cols);
             for (int b = 0; b < nblocks; b++) cur[b] = Math.Min(cur[b], Dot(hist[b], mc));
@@ -600,13 +630,13 @@ public static partial class Converter
                         double m = costs[b].Min();
                         if (m > wv) { wv = m; worst = b; }
                     }
-                    palettes[p] = BestColorsFromHist(hist[worst], backdrop);
+                    palettes[p] = BestColorsFromHist(hist[worst], backdrop, cands: cands);
                     continue;
                 }
                 var sum = new double[NU];
                 foreach (int b in sel)
                     for (int i = 0; i < NU; i++) sum[i] += hist[b][i];
-                palettes[p] = BestColorsFromHist(sum, backdrop);
+                palettes[p] = BestColorsFromHist(sum, backdrop, cands: cands);
             }
 
             if (!double.IsNaN(prevTotal) && Math.Abs(prevTotal - total) < 1e-6) break;
@@ -653,21 +683,35 @@ public static partial class Converter
     }
 
     static byte[] RenderBackground(double[] targetLab, int[] blkAssign, double[][][] palLab,
-                                   int W, int H, int bw, bool dither, double strength)
+                                   int W, int H, int bw, string dither, double strength)
     {
         var idx = new byte[W * H];
-        if (!dither)
+        if (dither != "fs")
         {
+            // Ordered: shift L by a Bayer threshold scaled to the palette's widest
+            // lightness gap, then take the nearest color. The pattern repeats every
+            // 4px, so flat areas still produce identical (deduplicated) tiles.
+            bool ordered = dither == "ordered";
+            var spread = new double[palLab.Length];
+            for (int p = 0; p < palLab.Length; p++)
+            {
+                var ls = palLab[p].Select(c => c[0]).OrderBy(v => v).ToArray();
+                for (int k = 1; k < ls.Length; k++) spread[p] = Math.Max(spread[p], ls[k] - ls[k - 1]);
+            }
+
             for (int y = 0; y < H; y++)
                 for (int x = 0; x < W; x++)
                 {
                     int i = y * W + x;
-                    var pal = palLab[blkAssign[(y / 16) * bw + (x / 16)]];
+                    int pi = blkAssign[(y / 16) * bw + (x / 16)];
+                    var pal = palLab[pi];
+                    double l = targetLab[i * 3];
+                    if (ordered) l += (Bayer4[(y & 3) * 4 + (x & 3)] - 0.5) * spread[pi] * strength;
                     double best = double.MaxValue;
                     int bk = 0;
                     for (int k = 0; k < 4; k++)
                     {
-                        double d0 = targetLab[i * 3] - pal[k][0];
+                        double d0 = l - pal[k][0];
                         double d1 = targetLab[i * 3 + 1] - pal[k][1];
                         double d2 = targetLab[i * 3 + 2] - pal[k][2];
                         double d = d0 * d0 + d1 * d1 + d2 * d2;
@@ -783,7 +827,7 @@ public static partial class Converter
     }
 
     /// <summary>3 sprite palette colors; a pixel may stay transparent.</summary>
-    static int[] FitSpritePalette(int[][] cu, double[][] cbg, IList<int> units, int ncol = 3, int iters = 8)
+    static int[] FitSpritePalette(int[][] cu, double[][] cbg, IList<int> units, int ncol = 3, int iters = 8, int[]? cands = null)
     {
         int n = 0;
         foreach (int t in units) n += cu[t].Length;
@@ -800,8 +844,8 @@ public static partial class Converter
         for (int k = 0; k < ncol; k++)
         {
             double best = double.MaxValue;
-            int bi = 0;
-            for (int c = 0; c < NU; c++)
+            int bi = (cands ?? AllColors)[0];
+            foreach (int c in cands ?? AllColors)
             {
                 if (taken.Contains(c)) continue;
                 double s = 0;
@@ -848,7 +892,7 @@ public static partial class Converter
                 }
                 double best = double.MaxValue;
                 int bi = chosen[k];
-                for (int c = 0; c < NU; c++)
+                foreach (int c in cands ?? AllColors)
                 {
                     if (forbidden.Contains(c)) continue;
                     if (sums[c] < best) { best = sums[c]; bi = c; }
@@ -863,7 +907,7 @@ public static partial class Converter
     }
 
     static (List<int[]> pals, int[] assign, double[] cost) FitSprites(
-        int[][] cu, double[][] cbg, int npal, int iters = 10)
+        int[][] cu, double[][] cbg, int npal, int[]? cands = null, int iters = 10)
     {
         int T = cu.Length;
         var palettes = new List<int[]>();
@@ -875,7 +919,7 @@ public static partial class Converter
         {
             int seed = 0;
             for (int t = 1; t < T; t++) if (cur[t] > cur[seed]) seed = t;
-            var cols = FitSpritePalette(cu, cbg, new[] { seed });
+            var cols = FitSpritePalette(cu, cbg, new[] { seed }, cands: cands);
             palettes.Add(cols);
             for (int t = 0; t < T; t++) cur[t] = Math.Min(cur[t], UnitCost(cu[t], cbg[t], cols));
         }
@@ -913,7 +957,7 @@ public static partial class Converter
                     }
                     sel.Add(worst);
                 }
-                palettes[p] = FitSpritePalette(cu, cbg, sel);
+                palettes[p] = FitSpritePalette(cu, cbg, sel, cands: cands);
             }
             if (!changed) break;
         }

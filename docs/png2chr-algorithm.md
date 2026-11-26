@@ -35,7 +35,9 @@ shared backdrop, 64 sprites, 8 per scanline.
 
 `ImageIncGenerator.cs` runs it for the 128x128 menu image with 3 background
 palettes and 192 tiles (the font takes palette 0 and 64 tiles), 4 sprite
-palettes, 16 sprites, backdrop `$0F`, fit `stretch`.
+palettes, 16 sprites, backdrop `$0F`, fit `stretch`. With `--image-gray` it adds
+`--grayscale --dither ordered`: `$00/$10/$30` plus the `$0F` backdrop form one
+palette, so only the tile limit costs detail.
 
 ## Block ceiling mode
 

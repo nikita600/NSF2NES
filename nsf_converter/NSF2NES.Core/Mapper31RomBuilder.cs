@@ -13,8 +13,10 @@ public static class Mapper31RomBuilder
     /// Null skips the image entirely (upload_image, core/ppu.s, becomes a
     /// no-op, and no bank is reserved for it).
     /// </param>
+    /// <param name="imageSettings">How the image is converted; null = color, no dither.</param>
     public static void Build(
-        string repoRoot, NsfHeader header, string nsfAbsolutePath, string outputPath, string? imagePath = null)
+        string repoRoot, NsfHeader header, string nsfAbsolutePath, string outputPath, string? imagePath = null,
+        ImageSettings? imageSettings = null)
     {
         string nesPlayerDir = Path.Combine(repoRoot, "nes_player");
         long nsfDataLength = new FileInfo(nsfAbsolutePath).Length - NsfHeader.HeaderSize;
@@ -27,7 +29,7 @@ public static class Mapper31RomBuilder
         string cfg = Mapper31CfgGenerator.Generate(pad, nsfDataLength, hasImage);
         File.WriteAllText(Path.Combine(nesPlayerDir, "mappers", "mapper31.cfg"), cfg);
 
-        ImageIncGenerator.Sources image = ImageIncGenerator.Generate(imagePath);
+        ImageIncGenerator.Sources image = ImageIncGenerator.Generate(imagePath, imageSettings);
         File.WriteAllText(Path.Combine(nesPlayerDir, "res", "image.inc"), image.Inc);
         File.WriteAllText(Path.Combine(nesPlayerDir, "res", "image.s"), image.Data);
 

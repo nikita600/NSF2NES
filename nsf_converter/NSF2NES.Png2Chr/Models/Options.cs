@@ -7,7 +7,7 @@ public sealed class Options
     public int TilesW = 32;
     public int TilesH = 30;
     public string Fit = "contain";        // contain | stretch | crop | none
-    public bool Dither = false;
+    public string Dither = "none";        // none | fs (Floyd-Steinberg) | ordered (Bayer 4x4)
     public double DitherStrength = 0.85;
     public int? Backdrop = null;          // master palette index
     public int BgPalettes = 4;
@@ -21,4 +21,5 @@ public sealed class Options
     public bool ReserveBlank = false;
     public bool NoSprites = false;
     public bool PadChr = false;
+    public bool Grayscale = false;        // only $0F/$00/$10/$30, luminance auto-levels
 }

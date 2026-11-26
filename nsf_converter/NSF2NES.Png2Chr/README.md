@@ -19,7 +19,8 @@ dotnet run --project nsf_converter/NSF2NES.Png2Chr.Cli -- decode out    # rebuil
 | `-o, --out` | `nes_out` | output directory |
 | `--tiles-w / --tiles-h` | 32 / 30 | screen size in tiles |
 | `--fit` | `contain` | `contain` / `stretch` / `crop` / `none` |
-| `--dither`, `--dither-strength` | off, 0.85 | Floyd-Steinberg on the background |
+| `--dither`, `--dither-strength` | `none`, 0.85 | `none` / `fs` (Floyd-Steinberg) / `ordered` (Bayer 4x4) on the background |
+| `--grayscale` | off | only the four NES grays, auto-levels |
 | `--backdrop` | auto | force backdrop, e.g. `$0F` |
 | `--bg-palettes` / `--spr-palettes` | 4 / 4 | palette count |
 | `--sprite-height` | 8 | `8` or `16` |
@@ -57,6 +58,7 @@ Details: [docs/png2chr-algorithm.md](../../docs/png2chr-algorithm.md).
 
 ## Tips
 
-- Start without `--dither`: it blows up the unique tile count.
+- Start without `--dither fs`: it blows up the unique tile count. `ordered` repeats every 4px and dedups better.
+- `--grayscale` puts all four grays in one palette, so no detail is lost to per-block palette choice.
 - `--sprite-height 16` is usually better for static screens.
 - `--max-per-scanline 0` improves quality if you only target emulators.

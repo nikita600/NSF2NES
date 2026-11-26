@@ -7,27 +7,46 @@ if (cliArgs.Length > 0 && cliArgs[0] == "convert")
     cliArgs = cliArgs[1..];
 }
 
-// Optional --image <picture.png>: a 64x64 PNG shown in the corner of the
-// on-screen menu (see NSF2NES.Core/ImageIncGenerator.cs). Pulled out before
-// the rest of argument parsing below so it can appear anywhere and doesn't
-// interfere with the single/-o/batch/drop forms.
-string? imagePath = null;
+// Image flags (--image, --image-gray, --image-dither, --image-dither-strength;
+// see NSF2NES.Core/ImageIncGenerator.cs). Pulled out before the rest of argument
+// parsing below so they can appear anywhere and don't interfere with the
+// single/-o/batch/drop forms.
 var remainingArgs = new List<string>(cliArgs);
-int imageFlagIndex = remainingArgs.IndexOf("--image");
-if (imageFlagIndex >= 0)
+string? imagePath, ditherArg, strengthArg;
+try
 {
-    if (imageFlagIndex + 1 >= remainingArgs.Count)
-    {
-        Console.Error.WriteLine("Missing path after --image.");
-        return 1;
-    }
-
-    imagePath = remainingArgs[imageFlagIndex + 1];
-    remainingArgs.RemoveRange(imageFlagIndex, 2);
-    cliArgs = remainingArgs.ToArray();
+    imagePath = TakeFlagValue(remainingArgs, "--image");
+    ditherArg = TakeFlagValue(remainingArgs, "--image-dither");
+    strengthArg = TakeFlagValue(remainingArgs, "--image-dither-strength");
+}
+catch (ArgumentException ex)
+{
+    Console.Error.WriteLine(ex.Message);
+    return 1;
 }
 
-int exitCode = Run(cliArgs, imagePath);
+bool imageGray = remainingArgs.Remove("--image-gray");
+// Grayscale defaults to ordered dither (the four grays need it for mid-tones), color to none.
+string dither = ditherArg ?? (imageGray ? "ordered" : "none");
+if (dither is not ("none" or "fs" or "ordered"))
+{
+    Console.Error.WriteLine($"Unknown --image-dither mode '{dither}' (expected none, fs or ordered).");
+    return 1;
+}
+
+double ditherStrength = 1.0;
+if (strengthArg is not null
+    && (!double.TryParse(strengthArg, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out ditherStrength)
+        || ditherStrength <= 0 || ditherStrength > 1))
+{
+    Console.Error.WriteLine($"--image-dither-strength must be a number in (0, 1], got '{strengthArg}'.");
+    return 1;
+}
+
+var imageSettings = new ImageSettings(imageGray, dither, ditherStrength);
+cliArgs = remainingArgs.ToArray();
+
+int exitCode = Run(cliArgs, imagePath, imageSettings);
 
 // Dropping a file/folder onto the exe launches it attached to a real
 // console that closes the instant Main returns, so output/errors flash by
@@ -50,7 +69,7 @@ if (!Console.IsInputRedirected && !Console.IsOutputRedirected)
 
 return exitCode;
 
-static int Run(string[] cliArgs, string? imagePath)
+static int Run(string[] cliArgs, string? imagePath, ImageSettings imageSettings)
 {
     if (cliArgs.Length == 0)
     {
@@ -78,14 +97,14 @@ static int Run(string[] cliArgs, string? imagePath)
             return 1;
         }
 
-        return ConvertOne(cliArgs[0], cliArgs[2], repoRoot, imagePath) ? 0 : 1;
+        return ConvertOne(cliArgs[0], cliArgs[2], repoRoot, imagePath, imageSettings) ? 0 : 1;
     }
 
     // Batch mode: <input folder> <output folder> - every .nsf in the input
     // folder becomes a same-named .nes in the output folder.
     if (cliArgs.Length == 2 && Directory.Exists(cliArgs[0]))
     {
-        return RunBatch(cliArgs[0], cliArgs[1], repoRoot, imagePath) ? 0 : 1;
+        return RunBatch(cliArgs[0], cliArgs[1], repoRoot, imagePath, imageSettings) ? 0 : 1;
     }
 
     // One or more dropped/passed .nsf files: convert each next to itself.
@@ -101,13 +120,13 @@ static int Run(string[] cliArgs, string? imagePath)
         }
 
         string outputPath = Path.ChangeExtension(inputPath, ".nes");
-        allOk &= ConvertOne(inputPath, outputPath, repoRoot, imagePath);
+        allOk &= ConvertOne(inputPath, outputPath, repoRoot, imagePath, imageSettings);
     }
 
     return allOk ? 0 : 1;
 }
 
-static bool RunBatch(string inputDir, string outputDir, string repoRoot, string? imagePath)
+static bool RunBatch(string inputDir, string outputDir, string repoRoot, string? imagePath, ImageSettings imageSettings)
 {
     string[] files = Directory.GetFiles(inputDir, "*.nsf", SearchOption.TopDirectoryOnly);
     if (files.Length == 0)
@@ -123,7 +142,7 @@ static bool RunBatch(string inputDir, string outputDir, string repoRoot, string?
     foreach (string inputPath in files)
     {
         string outputPath = Path.Combine(outputDir, Path.GetFileNameWithoutExtension(inputPath) + ".nes");
-        if (!ConvertOne(inputPath, outputPath, repoRoot, imagePath))
+        if (!ConvertOne(inputPath, outputPath, repoRoot, imagePath, imageSettings))
         {
             failed++;
         }
@@ -133,7 +152,7 @@ static bool RunBatch(string inputDir, string outputDir, string repoRoot, string?
     return failed == 0;
 }
 
-static bool ConvertOne(string inputPath, string outputPath, string repoRoot, string? imagePath)
+static bool ConvertOne(string inputPath, string outputPath, string repoRoot, string? imagePath, ImageSettings imageSettings)
 {
     byte[] data;
     try
@@ -180,7 +199,7 @@ static bool ConvertOne(string inputPath, string outputPath, string repoRoot, str
         switch (mapper)
         {
             case TargetMapper.Mapper31Nsf:
-                Mapper31RomBuilder.Build(repoRoot, header, Path.GetFullPath(inputPath), outputPath, imagePath);
+                Mapper31RomBuilder.Build(repoRoot, header, Path.GetFullPath(inputPath), outputPath, imagePath, imageSettings);
                 break;
             case TargetMapper.Mapper69Sunsoft5B:
                 if (imagePath is not null)
@@ -215,5 +234,28 @@ static void PrintUsage()
     Console.Error.WriteLine("  nsf2nes <input.nsf> -o <output.nes>     Convert with an explicit output path");
     Console.Error.WriteLine("  nsf2nes <input folder> <output folder>  Convert every .nsf in a folder");
     Console.Error.WriteLine();
-    Console.Error.WriteLine("  --image <picture.png>  Optional 64x64 PNG shown in the corner of the on-screen menu");
+    Console.Error.WriteLine("  --image <picture.png>  Optional 128x128 PNG shown on the on-screen menu");
+    Console.Error.WriteLine("  --image-gray           Convert the image in grayscale (keeps more detail)");
+    Console.Error.WriteLine("  --image-dither <mode>  none | fs (Floyd-Steinberg) | ordered (default: ordered with");
+    Console.Error.WriteLine("                         --image-gray, none otherwise)");
+    Console.Error.WriteLine("  --image-dither-strength <f>  Dither strength in (0, 1] (default 1.0)");
+}
+
+// Removes "<flag> <value>" from args and returns the value, or null if the flag is absent.
+static string? TakeFlagValue(List<string> args, string flag)
+{
+    int i = args.IndexOf(flag);
+    if (i < 0)
+    {
+        return null;
+    }
+
+    if (i + 1 >= args.Count)
+    {
+        throw new ArgumentException($"Missing value after {flag}.");
+    }
+
+    string value = args[i + 1];
+    args.RemoveRange(i, 2);
+    return value;
 }
