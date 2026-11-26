@@ -24,4 +24,8 @@ public sealed class Options
     public bool PadChr = false;
     public bool Grayscale = false;        // only $0F/$00/$10/$30, luminance auto-levels
     public int TintHues = 0;              // 0 = off; else background palettes are hue ramps (Converter.Tint.cs)
+    // Palette-block (2x2 tile) grid starts this many tile rows above the image,
+    // so blocks line up with the screen's attribute grid when the image sits on
+    // an odd tile row. 0 or 1. Writer's attribute table assumes 0.
+    public int BlockOffsetY = 0;
 }

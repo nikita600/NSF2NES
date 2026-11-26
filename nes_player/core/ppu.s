@@ -23,22 +23,12 @@
 ; above dead-center (exact math center is (32-16)/2=8 columns, (30-16)/2=7
 ; rows) so there's 7 rows above the image and 7 below instead of 8/6.
 ;
-; IMAGE_ROW=7 is deliberately ODD. NES background palette selection
-; ("attribute") only has 2x2-tile granularity, on a grid rooted at the
-; nametable origin (tile rows 0-1, 2-3, 4-5, 6-7, ...), not at the image's
-; own top edge - upload_image's attribute writes below (the per-block
-; read-modify-write loop) handle that correctly for any row/col by only ever
-; touching the one 2-bit field each of the image's own 2x2-tile blocks
-; actually owns, leaving whatever's in the rest of that hardware attribute
-; byte alone. But the image's own top row (tile row 7) shares its 2-tile
-; vertical band (rows 6-7) with tile row 6, which belongs to whatever's
-; above the image (background, not the image's own content) - one hardware
-; 2-bit field can only select ONE palette for both, so row 6 and row 7 are
-; forced to render with the same palette. This is a real 2C02 hardware
-; limit, not a bug in the write loop: an odd IMAGE_ROW always costs a
-; palette conflict on its boundary row, however the attribute data gets
-; written. Accepted here as a minor edge artifact in exchange for the
-; tighter vertical centering - see git history if this needs revisiting.
+; IMAGE_ROW may be odd. NES attribute (palette) blocks are 2x2 tiles on a
+; grid rooted at the nametable origin, so png2chr is told to lay its palette
+; blocks on that same screen grid (Options.BlockOffsetY = IMAGE_ROW & 1):
+; image_attr then has IMAGE_ATTR_ROWS block rows starting at screen row
+; IMAGE_ATTR_ROW0. With IMAGE_ROW=7 that is 9 rows covering screen rows
+; 6-23; rows 6 and 23 hold no image tiles, only blank backdrop.
 ;
 ; IMAGE_COL must independently match ImageIncGenerator.cs's ImageCol (sprite
 ; OAM coordinates are computed there in C#, not derived at assembly time) -
@@ -53,6 +43,8 @@
 ; block and depended on header fields staying short).
 IMAGE_ROW = 7
 IMAGE_COL = 8
+IMAGE_ATTR_ROW0 = IMAGE_ROW & $FE
+IMAGE_ATTR_ROWS = (IMAGE_ROW + 16 + 1) / 2 - IMAGE_ROW / 2
 
 ; Mask table for upload_image's attribute read-modify-write loop below,
 ; indexed by quadrant (0=top-left, 1=top-right, 2=bottom-left, 3=bottom-right
@@ -468,7 +460,7 @@ attr_block_col_loop:
     lda attr_block_row
     asl a
     clc
-    adc #IMAGE_ROW
+    adc #IMAGE_ATTR_ROW0
     sta attr_screen_row
 
     lda attr_block_col
@@ -576,7 +568,7 @@ attr_shift_done:
 
     inc attr_block_row
     lda attr_block_row
-    cmp #8                     ; bne's +/-128 range can't reach all the way
+    cmp #IMAGE_ATTR_ROWS       ; bne's +/-128 range can't reach all the way
     beq attr_block_row_done    ; back to attr_block_row_loop from here - jmp
     jmp attr_block_row_loop    ; instead, gated by this inverted branch
 attr_block_row_done:

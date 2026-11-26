@@ -85,7 +85,7 @@ public static partial class Converter
     /// neighbors (<see cref="AssignWithSeams"/>).
     /// Palette order: fixed, chosen ramps, then copies of the last ramp up to npal.
     /// </summary>
-    static (int[][] pals, int[] assign) FitTint(double[] targetLab, int W, int bw, int bh,
+    static (int[][] pals, int[] assign) FitTint(double[] targetLab, int W, int bw, int bh, int oy,
                                                  int backdrop, int hues, int npal, int[][] fixedPals)
     {
         int nfixed = fixedPals.Length;
@@ -107,7 +107,7 @@ public static partial class Converter
             for (int x = 0; x < W; x++)
             {
                 int i = (y * W + x) * 3;
-                var row = cost[(y / 16) * bw + (x / 16)];
+                var row = cost[((y + oy) / 16) * bw + (x / 16)];
                 for (int r = 0; r < nopt; r++)
                     row[r] += RampCost(targetLab[i], targetLab[i + 1] * ChromaBoost, targetLab[i + 2] * ChromaBoost, optLab[r]);
             }
@@ -243,7 +243,7 @@ public static partial class Converter
     /// </summary>
     static (int[] units, int[] pal, List<int[]> pals, byte[][] pats) FitTintSprites(
         double[] targetLab, int[] blkAssign, int[][] bgPals, int backdrop,
-        int W, int bw, int tw, int th, int sh, Options o)
+        int W, int bw, int oy, int tw, int th, int sh, Options o)
     {
         int H = th * 8, unitRows = th / (sh / 8), nUnits = unitRows * tw, npx = 8 * sh;
         int nr = TintRamps.Length;
@@ -261,7 +261,7 @@ public static partial class Converter
             {
                 int i = y * W + x;
                 bgCost[i] = SprCost(targetLab[i * 3], targetLab[i * 3 + 1] * ChromaBoost,
-                    targetLab[i * 3 + 2] * ChromaBoost, bgLab[blkAssign[(y / 16) * bw + (x / 16)]]);
+                    targetLab[i * 3 + 2] * ChromaBoost, bgLab[blkAssign[((y + oy) / 16) * bw + (x / 16)]]);
             }
 
         var gain = new double[nUnits][];
@@ -421,7 +421,7 @@ public static partial class Converter
                 Fade(1, x0 + 7 - x, x0 + 8, y);
                 Fade(2, y - y0, x, y0 - 1);
                 Fade(3, y0 + sh - 1 - y, x, y0 + sh);
-                double bgTopL = bgLab[blkAssign[(y / 16) * bw + (x / 16)]][^1][0];
+                double bgTopL = bgLab[blkAssign[((y + oy) / 16) * bw + (x / 16)]][^1][0];
                 if (l > topL && bgTopL > topL)
                     alpha = Math.Min(alpha, 1 - Math.Min(1, (l - topL) / (bgTopL - topL)));
                 if (Bayer4[(y & 3) * 4 + (x & 3)] >= alpha) continue;

@@ -50,7 +50,10 @@ public static partial class Converter
             qu[i] = bi;
         }
 
-        int bw = (tw + 1) / 2, bh = (th + 1) / 2;
+        // oy: pixel rows the palette-block grid starts above the image (see Options.BlockOffsetY)
+        if (o.BlockOffsetY is < 0 or > 1) throw new ArgumentException("block offset must be 0 or 1 tile");
+        int oy = o.BlockOffsetY * 8;
+        int bw = (tw + 1) / 2, bh = (th + o.BlockOffsetY + 1) / 2;
         int nblocks = bw * bh;
 
         // backdrop candidates
@@ -84,11 +87,11 @@ public static partial class Converter
         {
             // ramps start at the backdrop, so default it to black
             backdrop = o.Backdrop.HasValue ? bdCandidates[0] : NesPalette.IndexOfMaster(0x0F);
-            (bgPals, blkAssign) = FitTint(targetLab, W, bw, bh, backdrop, o.TintHues, o.BgPalettes, fixedPals);
+            (bgPals, blkAssign) = FitTint(targetLab, W, bw, bh, oy, backdrop, o.TintHues, o.BgPalettes, fixedPals);
         }
         else
         {
-            var hist0 = BlockHist(qu, mask, W, bw, bh);
+            var hist0 = BlockHist(qu, mask, W, bw, bh, oy);
             foreach (int bd in bdCandidates)
             {
                 var (pals, assign, cost) = FitBackground(hist0, bd, o.BgPalettes, cands, fixedPals);
@@ -105,7 +108,7 @@ public static partial class Converter
         // Sprite candidates are whole metatiles, not single units (see
         // BuildBlockUnits), so background+sprite give up to 7 colors across
         // the whole block, not just in its worst part.
-        List<int>[] blockUnits = BuildBlockUnits(bw, bh, tw, unitRows, sh);
+        List<int>[] blockUnits = BuildBlockUnits(bw, bh, tw, unitRows, sh, o.BlockOffsetY);
 
         int[] chosenUnits = null;
         int[] chosenPal = null;
@@ -115,12 +118,12 @@ public static partial class Converter
         {
             if (it > 0 && !tint)
             {
-                var hist = BlockHist(qu, mask, W, bw, bh);
+                var hist = BlockHist(qu, mask, W, bw, bh, oy);
                 (bgPals, blkAssign, _) = FitBackground(hist, backdrop, o.BgPalettes, cands, fixedPals);
             }
 
             var palLab = PalLab(bgPals, backdrop);
-            var bgIdx = RenderBackground(targetLab, blkAssign, palLab, W, H, bw, o.Dither, o.DitherStrength, tint);
+            var bgIdx = RenderBackground(targetLab, blkAssign, palLab, W, H, bw, oy, o.Dither, o.DitherStrength, tint);
 
             // tint picks its sprites after the final render (FitTintSprites)
             if (o.NoSprites || o.MaxSprites <= 0 || tint) { chosenUnits = null; break; }
@@ -131,7 +134,7 @@ public static partial class Converter
                 for (int x = 0; x < W; x++)
                 {
                     int i = y * W + x;
-                    int p = blkAssign[(y / 16) * bw + (x / 16)];
+                    int p = blkAssign[((y + oy) / 16) * bw + (x / 16)];
                     var c = palLab[p][bgIdx[i]];
                     double d0 = targetLab[i * 3] - c[0], d1 = targetLab[i * 3 + 1] - c[1], d2 = targetLab[i * 3 + 2] - c[2];
                     pxCost[i] = d0 * d0 + d1 * d1 + d2 * d2;
@@ -251,7 +254,7 @@ public static partial class Converter
         // ------------------------------------------------------- final render
         var palLabF = PalLab(bgPals, backdrop);
         var palRgbF = PalRgb(bgPals, backdrop);
-        var bgIdxF = RenderBackground(targetLab, blkAssign, palLabF, W, H, bw, o.Dither, o.DitherStrength, tint);
+        var bgIdxF = RenderBackground(targetLab, blkAssign, palLabF, W, H, bw, oy, o.Dither, o.DitherStrength, tint);
 
         // background patterns + reduction to the pattern table limit
         var bgPat = new byte[tw * th][];
@@ -263,7 +266,7 @@ public static partial class Converter
             for (int j = 0; j < 64; j++)
                 pat[j] = bgIdxF[(ty * 8 + j / 8) * W + tx * 8 + (j % 8)];
             bgPat[t] = pat;
-            cellPal[t] = blkAssign[(ty / 2) * bw + (tx / 2)];
+            cellPal[t] = blkAssign[((ty + o.BlockOffsetY) / 2) * bw + (tx / 2)];
         }
         var (bgTiles, bgMap) = ReduceTiles(bgPat, cellPal, palLabF, o.BgTileLimit, o.ReserveBlank);
 
@@ -283,7 +286,7 @@ public static partial class Converter
             for (int x = 0; x < W; x++)
             {
                 int i = y * W + x;
-                int p = blkAssign[(y / 16) * bw + (x / 16)];
+                int p = blkAssign[((y + oy) / 16) * bw + (x / 16)];
                 var rgb = palRgbF[p][bgIdx2[i]];
                 bgImage.Rgb[i * 3] = (byte)rgb[0];
                 bgImage.Rgb[i * 3 + 1] = (byte)rgb[1];
@@ -309,7 +312,7 @@ public static partial class Converter
         byte[][] tintPats = null;
         if (tint && !o.NoSprites && o.MaxSprites > 0)
             (chosenUnits, chosenPal, sprPalettes, tintPats) =
-                FitTintSprites(targetLab, blkAssign, bgPals, backdrop, W, bw, tw, th, sh, o);
+                FitTintSprites(targetLab, blkAssign, bgPals, backdrop, W, bw, oy, tw, th, sh, o);
 
         if (chosenUnits != null)
         {
@@ -479,7 +482,7 @@ public static partial class Converter
     }
 
     // =========================================================== background
-    static double[][] BlockHist(int[] qu, bool[] mask, int W, int bw, int bh)
+    static double[][] BlockHist(int[] qu, bool[] mask, int W, int bw, int bh, int oy)
     {
         var hist = new double[bw * bh][];
         for (int b = 0; b < bw * bh; b++) hist[b] = new double[NU];
@@ -489,7 +492,7 @@ public static partial class Converter
             {
                 int i = y * W + x;
                 if (!mask[i]) continue;
-                hist[(y / 16) * bw + (x / 16)][qu[i]]++;
+                hist[((y + oy) / 16) * bw + (x / 16)][qu[i]]++;
             }
         return hist;
     }
@@ -731,7 +734,7 @@ public static partial class Converter
     }
 
     static byte[] RenderBackground(double[] targetLab, int[] blkAssign, double[][][] palLab,
-                                   int W, int H, int bw, string dither, double strength, bool lumaOnly = false)
+                                   int W, int H, int bw, int oy, string dither, double strength, bool lumaOnly = false)
     {
         // lumaOnly (tint mode): match and diffuse lightness only; the hue comes from the block's ramp
         double cw = lumaOnly ? 0 : 1;
@@ -753,7 +756,7 @@ public static partial class Converter
                 for (int x = 0; x < W; x++)
                 {
                     int i = y * W + x;
-                    int pi = blkAssign[(y / 16) * bw + (x / 16)];
+                    int pi = blkAssign[((y + oy) / 16) * bw + (x / 16)];
                     var pal = palLab[pi];
                     double l = targetLab[i * 3];
                     if (ordered) l += (Bayer4[(y & 3) * 4 + (x & 3)] - 0.5) * spread[pi] * strength;
@@ -777,7 +780,7 @@ public static partial class Converter
             for (int x = 0; x < W; x++)
             {
                 int i = y * W + x;
-                var pal = palLab[blkAssign[(y / 16) * bw + (x / 16)]];
+                var pal = palLab[blkAssign[((y + oy) / 16) * bw + (x / 16)]];
                 double best = double.MaxValue;
                 int bk = 0;
                 for (int k = 0; k < 4; k++)
@@ -843,7 +846,7 @@ public static partial class Converter
     /// can't appear on scanline 0, and counting such a unit would overstate
     /// the block's gain.
     /// </summary>
-    static List<int>[] BuildBlockUnits(int bw, int bh, int tw, int unitRows, int sh)
+    static List<int>[] BuildBlockUnits(int bw, int bh, int tw, int unitRows, int sh, int offsetTiles)
     {
         var blockUnits = new List<int>[bw * bh];
         for (int i = 0; i < blockUnits.Length; i++) blockUnits[i] = new List<int>();
@@ -853,7 +856,7 @@ public static partial class Converter
         {
             int tileY0 = uy * rowsPerUnit;
             if (tileY0 == 0) continue;
-            int by = tileY0 / 2;
+            int by = (tileY0 + offsetTiles) / 2;
             if (by >= bh) continue;
             for (int ux = 0; ux < tw; ux++)
             {

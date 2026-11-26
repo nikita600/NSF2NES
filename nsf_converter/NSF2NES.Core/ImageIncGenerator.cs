@@ -44,7 +44,7 @@ public static class ImageIncGenerator
     public const int ImageTilesW = 16;
     public const int ImageTilesH = 16;
 
-    /// <summary>Screen position (in tiles) - must match IMAGE_ROW/IMAGE_COL in core/ppu.s exactly (sprite OAM coordinates are computed here in C#, not derived at assembly time, and BuildAttributes' per-block palette data assumes upload_image's attribute read-modify-write loop is using the same origin). ImageRow=7 is deliberately odd - see the matching comment on IMAGE_ROW in ppu.s for the resulting top-row palette-sharing artifact this accepts.</summary>
+    /// <summary>Screen position (in tiles) - must match IMAGE_ROW/IMAGE_COL in core/ppu.s exactly (sprite OAM coordinates are computed here in C#, not derived at assembly time, and BuildAttributes' per-block palette data assumes upload_image's attribute read-modify-write loop is using the same origin). ImageRow may be odd: BuildOptions then shifts png2chr's palette-block grid up one tile row (BlockOffsetY) so blocks match the screen's attribute grid - see IMAGE_ROW in ppu.s.</summary>
     public const int ImageRow = 7;
     public const int ImageCol = 8;
 
@@ -97,6 +97,7 @@ public static class ImageIncGenerator
         Input = pngPath,
         TilesW = ImageTilesW,
         TilesH = ImageTilesH,
+        BlockOffsetY = ImageRow % 2,
         Fit = "stretch",
         BgPalettes = ImageBgPalettes,
         FixedBgPalettes = [TextPalette],
@@ -165,25 +166,13 @@ public static class ImageIncGenerator
     }
 
     /// <summary>
-    /// One raw palette value (0-3, not bit-packed) per 16x16px block (2x2
-    /// tiles) - the finest granularity NES attribute hardware supports.
-    /// Palette 0 is the fixed text palette (TextPalette). Emitted row-major (block (0,0), (0,1),
-    /// ..., (0,7), (1,0), ...) across the image's 8x8 grid of blocks
-    /// (BlockW/BlockH, always 8 for a 16x16-tile image).
-    ///
-    /// Unlike the old version of this method, this does NOT pre-pack blocks
-    /// into hardware attribute bytes (4 blocks -> 1 byte, 4x4-tile cells):
-    /// that packing assumed each of the image's cells maps 1:1 onto a real
-    /// attribute-table cell, true only when ImageRow/ImageCol are multiples
-    /// of 4. With ImageRow now 7 (odd - see its own comment), a block's
-    /// hardware attribute byte depends on where it lands on the *screen*,
-    /// not just its position within the image, and different blocks in the
-    /// same packed byte here could need different real bytes - so
-    /// upload_image (ppu.s) works from this raw one-value-per-block form
-    /// instead and does the packing itself, per block, against whatever
-    /// hardware byte that block's screen position actually resolves to
-    /// (read-modify-write, since that byte may be shared with non-image
-    /// content).
+    /// One raw palette value (0-3, not bit-packed) per 2x2-tile block,
+    /// row-major, BlockW x BlockH. Blocks sit on the screen's attribute grid
+    /// (see BlockOffsetY in BuildOptions), so with an odd ImageRow there are 9
+    /// block rows starting one tile above the image. upload_image (ppu.s)
+    /// packs each value into its hardware attribute byte itself
+    /// (read-modify-write, since those bytes can be shared with text).
+    /// Palette 0 is the fixed text palette (TextPalette).
     /// </summary>
     private static byte[] BuildAttributes(ConvertResult result)
     {
