@@ -14,6 +14,10 @@ public static partial class Converter
     // most blocks. Dither noise is partly blurred by the eye, hence weight < 1.
     const double ChromaBoost = 2.0;
     const double DitherNoiseWeight = 0.5;
+    // Seam penalty per 16px block edge, relative to per-pixel color error; higher = larger,
+    // calmer hue regions at the cost of hue accuracy. Above ~4 blocks drift to in-between
+    // hues (cheaper seams), e.g. magenta between red and blue.
+    const double SeamWeight = 2.0;
 
     static (int[], int)[] BuildTintRamps()
     {
@@ -68,8 +72,9 @@ public static partial class Converter
     /// is its Lab distance to the ramp color interpolated at the pixel's lightness - what
     /// lightness dithering between the two neighboring ramp entries will show.
     /// hues = 1: the hue is <see cref="DominantHue"/>, only its levels are searched, and the
-    /// whole image uses that one ramp. hues > 1: each block takes the cheapest
-    /// of the chosen ramps and the fixed palettes (the text grays in NSF2NES).
+    /// whole image uses that one ramp. hues > 1: blocks choose among the chosen ramps and the
+    /// fixed palettes (the text grays in NSF2NES), with a penalty for hue seams between
+    /// neighbors (<see cref="AssignWithSeams"/>).
     /// Palette order: fixed, chosen ramps, then copies of the last ramp up to npal.
     /// </summary>
     static (int[][] pals, int[] assign) FitTint(double[] targetLab, int W, int bw, int bh,
@@ -99,58 +104,124 @@ public static partial class Converter
                     row[r] += RampCost(targetLab[i], targetLab[i + 1] * ChromaBoost, targetLab[i + 2] * ChromaBoost, optLab[r]);
             }
 
-        // exhaustive search over hue-ramp combinations (indices >= nfixed)
+        if (hues == 1)
+        {
+            int hue = DominantHue(targetLab);
+            int bestR = -1;
+            double bestC = double.MaxValue;
+            for (int r = nfixed; r < nopt; r++)
+            {
+                if (TintRamps[r - nfixed].hue != hue) continue;
+                double c = 0;
+                for (int b = 0; b < nblocks; b++) c += cost[b][r];
+                if (c < bestC) { bestC = c; bestR = r; }
+            }
+            var pals1 = new int[npal][];
+            for (int p = 0; p < npal; p++) pals1[p] = p < nfixed ? fixedPals[p] : options[bestR];
+            return (pals1, Enumerable.Repeat(nfixed, nblocks).ToArray());
+        }
+
+        // Exhaustive search over ramp combinations with independent per-block choice.
+        // Seams are left out on purpose: they would favor washed-out ramps (low mean
+        // chroma = cheap seams); they only steer the block assignment below.
         var fixedMin = new double[nblocks];
         for (int b = 0; b < nblocks; b++)
         {
             fixedMin[b] = double.MaxValue;
-            if (hues > 1)
-                for (int r = 0; r < nfixed; r++) fixedMin[b] = Math.Min(fixedMin[b], cost[b][r]);
+            for (int r = 0; r < nfixed; r++) fixedMin[b] = Math.Min(fixedMin[b], cost[b][r]);
         }
 
-        int hue = hues == 1 ? DominantHue(targetLab) : 0;
-        int[] best = null;
-        double bestTotal = double.MaxValue;
+        int[] bestPick = null;
+        double bound = double.MaxValue;
         var pick = new int[hues];
         void Search(int depth, int from)
         {
             if (depth == hues)
             {
                 double total = 0;
-                for (int b = 0; b < nblocks && total < bestTotal; b++)
+                for (int b = 0; b < nblocks && total < bound; b++)
                 {
                     double m = fixedMin[b];
                     foreach (int r in pick) if (cost[b][r] < m) m = cost[b][r];
                     total += m;
                 }
-                if (total < bestTotal) { bestTotal = total; best = (int[])pick.Clone(); }
+                if (total < bound) { bound = total; bestPick = (int[])pick.Clone(); }
                 return;
             }
-            for (int r = from; r < nopt; r++)
-            {
-                if (hue != 0 && TintRamps[r - nfixed].hue != hue) continue;
-                pick[depth] = r;
-                Search(depth + 1, r + 1);
-            }
+            for (int r = from; r < nopt; r++) { pick[depth] = r; Search(depth + 1, r + 1); }
         }
         Search(0, nfixed);
 
+        // seam cost per pair of options: squared chroma distance of their mean colors
+        // (lightness is dithered continuously across blocks, only the hue jumps)
+        var meanAb = options.Select(p => new[]
+        {
+            p.Average(c => NesPalette.UsableLab[c][1]),
+            p.Average(c => NesPalette.UsableLab[c][2]),
+        }).ToArray();
+        double Seam(int r, int q)
+        {
+            double da = meanAb[r][0] - meanAb[q][0], db = meanAb[r][1] - meanAb[q][1];
+            return SeamWeight * 16 * (da * da + db * db);
+        }
+
+        int[] slotOpt = Enumerable.Range(0, nfixed).Concat(bestPick).ToArray();
+        int[] assign = AssignWithSeams(cost, slotOpt, bw, bh, Seam);
+
         var pals = new int[npal][];
         for (int p = 0; p < npal; p++)
-            pals[p] = p < nfixed ? fixedPals[p] : options[best[Math.Min(p - nfixed, hues - 1)]];
-
-        var assign = new int[nblocks];
-        for (int b = 0; b < nblocks; b++)
-        {
-            if (hues == 1) { assign[b] = nfixed; continue; }
-            double m = double.MaxValue;
-            for (int p = 0; p < nfixed + hues; p++)
-            {
-                int r = p < nfixed ? p : best[p - nfixed];
-                if (cost[b][r] < m) { m = cost[b][r]; assign[b] = p; }
-            }
-        }
+            pals[p] = p < nfixed ? fixedPals[p] : options[bestPick[Math.Min(p - nfixed, hues - 1)]];
         return (pals, assign);
+    }
+
+    /// <summary>
+    /// Block -> palette slot assignment minimizing block cost plus <paramref name="seam"/> on
+    /// every 4-neighbor edge whose slots differ (Potts-like model), by iterated conditional
+    /// modes from the independent per-block optimum. A local optimum, good enough on 8x8 blocks.
+    /// </summary>
+    static int[] AssignWithSeams(double[][] cost, int[] slotOpt, int bw, int bh, Func<int, int, double> seam)
+    {
+        int n = bw * bh, ns = slotOpt.Length;
+        var assign = new int[n];
+        for (int b = 0; b < n; b++)
+            for (int s = 1; s < ns; s++)
+                if (cost[b][slotOpt[s]] < cost[b][slotOpt[assign[b]]]) assign[b] = s;
+
+        var seamTab = new double[ns, ns];
+        for (int s = 0; s < ns; s++)
+            for (int t = 0; t < ns; t++)
+                seamTab[s, t] = s == t ? 0 : seam(slotOpt[s], slotOpt[t]);
+
+        var nb = new int[4];
+        int Neighbors(int b)
+        {
+            int k = 0, x = b % bw, y = b / bw;
+            if (x > 0) nb[k++] = b - 1;
+            if (x < bw - 1) nb[k++] = b + 1;
+            if (y > 0) nb[k++] = b - bw;
+            if (y < bh - 1) nb[k++] = b + bw;
+            return k;
+        }
+
+        for (int sweep = 0; sweep < 20; sweep++)
+        {
+            bool changed = false;
+            for (int b = 0; b < n; b++)
+            {
+                int k = Neighbors(b);
+                int bestS = assign[b];
+                double bestV = double.MaxValue;
+                for (int s = 0; s < ns; s++)
+                {
+                    double v = cost[b][slotOpt[s]];
+                    for (int j = 0; j < k; j++) v += seamTab[s, assign[nb[j]]];
+                    if (v < bestV) { bestV = v; bestS = s; }
+                }
+                if (bestS != assign[b]) { assign[b] = bestS; changed = true; }
+            }
+            if (!changed) break;
+        }
+        return assign;
     }
 
     // Squared error of the dithered mix: mean-color error plus the mix's own
