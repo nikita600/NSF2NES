@@ -18,6 +18,11 @@ public static partial class Converter
     // calmer hue regions at the cost of hue accuracy. Above ~4 blocks drift to in-between
     // hues (cheaper seams), e.g. magenta between red and blue.
     const double SeamWeight = 2.0;
+    // Tint sprites (FitTintSprites): penalty for a sprite edge cutting through an object
+    // that continues outside it (above ~4 large regions get dropped entirely), and the
+    // width of the dithered fade at such an edge.
+    const double SpriteLeakWeight = 2.0;
+    const double SpriteFeatherPx = 4;
 
     static (int[], int)[] BuildTintRamps()
     {
@@ -237,7 +242,7 @@ public static partial class Converter
         double[] targetLab, int[] blkAssign, int[][] bgPals, int backdrop,
         int W, int bw, int tw, int th, int sh, Options o)
     {
-        int H = th * 8, nUnits = th / (sh / 8) * tw, npx = 8 * sh;
+        int H = th * 8, unitRows = th / (sh / 8), nUnits = unitRows * tw, npx = 8 * sh;
         int nr = TintRamps.Length;
 
         var bgLab = bgPals.Select(p => p.Append(backdrop)
@@ -303,29 +308,88 @@ public static partial class Converter
         }
         if (chosen.Count == 0) return (null, null, null, null);
 
-        // units: greedy by gain within the OAM and per-scanline budgets
+        // units: greedy by score = own gain - leaks to unpicked neighbors + leaks of picked
+        // neighbors this unit closes. A leak is a sprite edge cutting through an object
+        // that continues outside it: a straight 8px seam (the 8x8 squares otherwise left
+        // around large color regions). Its weight is the gain the outside pixels would
+        // get from the same ramp, so faint continuations barely count.
         var unitPal = new int[nUnits];
         var unitGain = new double[nUnits];
         for (int u = 0; u < nUnits; u++)
             for (int k = 0; k < chosen.Count; k++)
                 if (gain[u][chosen[k]] > unitGain[u]) { unitGain[u] = gain[u][chosen[k]]; unitPal[u] = k; }
 
-        var rowUsed = new int[th];
-        var units = new List<int>();
-        foreach (int u in Enumerable.Range(0, nUnits).OrderByDescending(u => unitGain[u]))
+        double Gain(int r, int i)
         {
-            if (units.Count >= o.MaxSprites || unitGain[u] <= o.MinGain) break;
-            int r0 = (u / tw) * (sh / 8);
-            bool ok = true;
-            for (int r = r0; r < r0 + sh / 8; r++)
-                if (o.MaxPerScanline > 0 && rowUsed[r] >= o.MaxPerScanline) ok = false;
-            if (!ok) continue;
-            for (int r = r0; r < r0 + sh / 8; r++) rowUsed[r]++;
-            units.Add(u);
+            double g = bgCost[i] - RampCost(targetLab[i * 3], targetLab[i * 3 + 1] * ChromaBoost,
+                targetLab[i * 3 + 2] * ChromaBoost, sprLab[r]);
+            return g > 0 ? g : 0;
+        }
+
+        // leak[u][s] toward neighbor[u][s] (left, right, up, down; -1 = image edge)
+        var neighbor = new int[nUnits][];
+        var leak = new double[nUnits][];
+        for (int u = 0; u < nUnits; u++)
+        {
+            int ux = u % tw, uy = u / tw, x0 = ux * 8, y0 = uy * sh;
+            neighbor[u] = [ux > 0 ? u - 1 : -1, ux < tw - 1 ? u + 1 : -1, uy > 0 ? u - tw : -1, uy < unitRows - 1 ? u + tw : -1];
+            leak[u] = new double[4];
+            int r = chosen[unitPal[u]];
+            for (int s = 0; s < 4; s++)
+            {
+                if (neighbor[u][s] < 0) continue;
+                int len = s < 2 ? sh : 8;
+                for (int t = 0; t < len; t++)
+                {
+                    (int px, int py, int qx, int qy) = s switch
+                    {
+                        0 => (x0, y0 + t, x0 - 1, y0 + t),
+                        1 => (x0 + 7, y0 + t, x0 + 8, y0 + t),
+                        2 => (x0 + t, y0, x0 + t, y0 - 1),
+                        _ => (x0 + t, y0 + sh - 1, x0 + t, y0 + sh),
+                    };
+                    if (Gain(r, py * W + px) > 0) leak[u][s] += Gain(r, qy * W + qx);
+                }
+            }
+        }
+
+        var rowUsed = new int[th];
+        var picked = new bool[nUnits];
+        var units = new List<int>();
+        while (units.Count < o.MaxSprites)
+        {
+            int best = -1;
+            double bestScore = o.MinGain;
+            for (int u = 0; u < nUnits; u++)
+            {
+                if (picked[u] || unitGain[u] <= o.MinGain) continue;
+                int r0 = (u / tw) * (sh / 8);
+                bool ok = true;
+                for (int r = r0; r < r0 + sh / 8; r++)
+                    if (o.MaxPerScanline > 0 && rowUsed[r] >= o.MaxPerScanline) ok = false;
+                if (!ok) continue;
+                double score = unitGain[u];
+                for (int s = 0; s < 4; s++)
+                {
+                    int v = neighbor[u][s];
+                    if (v < 0) continue;
+                    if (picked[v]) score += SpriteLeakWeight * leak[v][s ^ 1];
+                    else score -= SpriteLeakWeight * leak[u][s];
+                }
+                if (score > bestScore) { bestScore = score; best = u; }
+            }
+            if (best < 0) break;
+            picked[best] = true;
+            int rb = (best / tw) * (sh / 8);
+            for (int r = rb; r < rb + sh / 8; r++) rowUsed[r]++;
+            units.Add(best);
         }
         if (units.Count == 0) return (null, null, null, null);
 
-        // patterns: opaque where the sprite ramp wins, color by Bayer-dithered lightness
+        // Patterns: opaque where the sprite ramp wins, color by Bayer-dithered lightness.
+        // Where the object continues past an edge into an unpicked unit, opacity fades over
+        // the last SpriteFeatherPx pixels (Bayer threshold), so the cut is a dithered
+        // transition instead of a straight line. Checked per row/column at that edge.
         var pats = new byte[units.Count][];
         for (int k = 0; k < units.Count; k++)
         {
@@ -340,6 +404,18 @@ public static partial class Converter
                 int x = x0 + (j % 8), y = y0 + j / 8, i = y * W + x;
                 double l = targetLab[i * 3], a = targetLab[i * 3 + 1] * ChromaBoost, b = targetLab[i * 3 + 2] * ChromaBoost;
                 if (RampCost(l, a, b, sprLab[r]) >= bgCost[i]) continue;
+                double alpha = 1;
+                void Fade(int side, int dist, int qx, int qy)
+                {
+                    int v = neighbor[u][side];
+                    if (v >= 0 && !picked[v] && Gain(r, qy * W + qx) > 0)
+                        alpha = Math.Min(alpha, (dist + 0.5) / SpriteFeatherPx);
+                }
+                Fade(0, x - x0, x0 - 1, y);
+                Fade(1, x0 + 7 - x, x0 + 8, y);
+                Fade(2, y - y0, x, y0 - 1);
+                Fade(3, y0 + sh - 1 - y, x, y0 + sh);
+                if (Bayer4[(y & 3) * 4 + (x & 3)] >= alpha) continue;
                 double ld = l + (Bayer4[(y & 3) * 4 + (x & 3)] - 0.5) * spread * o.DitherStrength;
                 int bk = 0;
                 for (int s = 1; s < 3; s++)
