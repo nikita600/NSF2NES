@@ -113,6 +113,7 @@ public static class ImageIncGenerator
         BgTileLimit = ImageBgTileLimit,
         Backdrop = SharedBackdrop,
         Grayscale = settings.Grayscale,
+        TintHues = settings.TintHues,
         Dither = settings.Dither,
         DitherStrength = settings.DitherStrength,
     };

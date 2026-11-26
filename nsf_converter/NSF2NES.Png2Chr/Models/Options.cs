@@ -23,4 +23,5 @@ public sealed class Options
     public bool NoSprites = false;
     public bool PadChr = false;
     public bool Grayscale = false;        // only $0F/$00/$10/$30, luminance auto-levels
+    public int TintHues = 0;              // 0 = off; else background palettes are hue ramps (Converter.Tint.cs)
 }

@@ -38,6 +38,10 @@ palettes and 192 tiles (the font takes 64 tiles), 4 sprite
 palettes, 16 sprites, backdrop `$0F`, fit `stretch`. With `--image-gray` it adds
 `--grayscale --dither ordered`: `$00/$10/$30` plus the `$0F` backdrop form one
 palette, so only the tile limit costs detail.
+`--image-tint N` sets `TintHues` instead (`Converter.Tint.cs`): each free palette
+is a lightness ramp of one NES hue, chosen by exhaustive search; lightness is
+dithered, hue changes only per block. With 1 hue the whole image uses one ramp of
+the image's dominant hue.
 Background palette 0 is fixed to the text grays `$00/$10/$30` (font in color 3,
 white) via `Options.FixedBgPalettes`: blocks may use it, but it is never refit.
 

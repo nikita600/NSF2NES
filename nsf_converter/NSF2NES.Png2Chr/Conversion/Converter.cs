@@ -27,8 +27,10 @@ public static partial class Converter
         }
 
         // Candidate colors for every palette fit; null = all usable colors.
+        bool tint = o.TintHues > 0;
+        if (tint && o.Grayscale) throw new ArgumentException("grayscale and tint are mutually exclusive");
         int[] cands = o.Grayscale ? NesPalette.Grays : null;
-        if (o.Grayscale) ToGrayLevels(targetLab);
+        if (o.Grayscale || tint) StretchLightness(targetLab, dropChroma: o.Grayscale);
 
         // nearest allowed NES color per pixel
         var qu = new int[W * H];
@@ -78,11 +80,20 @@ public static partial class Converter
         int backdrop = bdCandidates[0];
         int[][] bgPals = null;
         int[] blkAssign = null;
-        var hist0 = BlockHist(qu, mask, W, bw, bh);
-        foreach (int bd in bdCandidates)
+        if (tint)
         {
-            var (pals, assign, cost) = FitBackground(hist0, bd, o.BgPalettes, cands, fixedPals);
-            if (cost < bestCost) { bestCost = cost; backdrop = bd; bgPals = pals; blkAssign = assign; }
+            // ramps start at the backdrop, so default it to black
+            backdrop = o.Backdrop.HasValue ? bdCandidates[0] : NesPalette.IndexOfMaster(0x0F);
+            (bgPals, blkAssign) = FitTint(targetLab, W, bw, bh, backdrop, o.TintHues, o.BgPalettes, fixedPals);
+        }
+        else
+        {
+            var hist0 = BlockHist(qu, mask, W, bw, bh);
+            foreach (int bd in bdCandidates)
+            {
+                var (pals, assign, cost) = FitBackground(hist0, bd, o.BgPalettes, cands, fixedPals);
+                if (cost < bestCost) { bestCost = cost; backdrop = bd; bgPals = pals; blkAssign = assign; }
+            }
         }
 
         // ---------------------------------------------------- BG<->SPR iterations
@@ -102,14 +113,14 @@ public static partial class Converter
 
         for (int it = 0; it < o.Iters; it++)
         {
-            if (it > 0)
+            if (it > 0 && !tint)
             {
                 var hist = BlockHist(qu, mask, W, bw, bh);
                 (bgPals, blkAssign, _) = FitBackground(hist, backdrop, o.BgPalettes, cands, fixedPals);
             }
 
             var palLab = PalLab(bgPals, backdrop);
-            var bgIdx = RenderBackground(targetLab, blkAssign, palLab, W, H, bw, o.Dither, o.DitherStrength);
+            var bgIdx = RenderBackground(targetLab, blkAssign, palLab, W, H, bw, o.Dither, o.DitherStrength, tint);
 
             if (o.NoSprites || o.MaxSprites <= 0) { chosenUnits = null; break; }
 
@@ -239,7 +250,7 @@ public static partial class Converter
         // ------------------------------------------------------- final render
         var palLabF = PalLab(bgPals, backdrop);
         var palRgbF = PalRgb(bgPals, backdrop);
-        var bgIdxF = RenderBackground(targetLab, blkAssign, palLabF, W, H, bw, o.Dither, o.DitherStrength);
+        var bgIdxF = RenderBackground(targetLab, blkAssign, palLabF, W, H, bw, o.Dither, o.DitherStrength, tint);
 
         // background patterns + reduction to the pattern table limit
         var bgPat = new byte[tw * th][];
@@ -381,10 +392,10 @@ public static partial class Converter
         .Select(v => (v + 0.5) / 16.0).ToArray();
 
     /// <summary>
-    /// Drops chroma and stretches L between the 1st and 99th percentile to 0..100, so the
-    /// image uses the full black-to-white range of the four NES grays.
+    /// Stretches L between the 1st and 99th percentile to 0..100, so the image uses the
+    /// full black-to-white range of a gray or tint ramp; optionally drops chroma.
     /// </summary>
-    static void ToGrayLevels(double[] lab)
+    static void StretchLightness(double[] lab, bool dropChroma)
     {
         int n = lab.Length / 3;
         var ls = new double[n];
@@ -395,6 +406,7 @@ public static partial class Converter
         for (int i = 0; i < n; i++)
         {
             lab[i * 3] = Math.Clamp((lab[i * 3] - lo) * scale, 0, 100);
+            if (!dropChroma) continue;
             lab[i * 3 + 1] = 0;
             lab[i * 3 + 2] = 0;
         }
@@ -713,8 +725,10 @@ public static partial class Converter
     }
 
     static byte[] RenderBackground(double[] targetLab, int[] blkAssign, double[][][] palLab,
-                                   int W, int H, int bw, string dither, double strength)
+                                   int W, int H, int bw, string dither, double strength, bool lumaOnly = false)
     {
+        // lumaOnly (tint mode): match and diffuse lightness only; the hue comes from the block's ramp
+        double cw = lumaOnly ? 0 : 1;
         var idx = new byte[W * H];
         if (dither != "fs")
         {
@@ -744,7 +758,7 @@ public static partial class Converter
                         double d0 = l - pal[k][0];
                         double d1 = targetLab[i * 3 + 1] - pal[k][1];
                         double d2 = targetLab[i * 3 + 2] - pal[k][2];
-                        double d = d0 * d0 + d1 * d1 + d2 * d2;
+                        double d = d0 * d0 + cw * (d1 * d1 + d2 * d2);
                         if (d < best) { best = d; bk = k; }
                     }
                     idx[i] = (byte)bk;
@@ -765,14 +779,14 @@ public static partial class Converter
                     double d0 = work[i * 3] - pal[k][0];
                     double d1 = work[i * 3 + 1] - pal[k][1];
                     double d2 = work[i * 3 + 2] - pal[k][2];
-                    double d = d0 * d0 + d1 * d1 + d2 * d2;
+                    double d = d0 * d0 + cw * (d1 * d1 + d2 * d2);
                     if (d < best) { best = d; bk = k; }
                 }
                 idx[i] = (byte)bk;
 
                 double e0 = (work[i * 3] - pal[bk][0]) * strength;
-                double e1 = (work[i * 3 + 1] - pal[bk][1]) * strength;
-                double e2 = (work[i * 3 + 2] - pal[bk][2]) * strength;
+                double e1 = (work[i * 3 + 1] - pal[bk][1]) * strength * cw;
+                double e2 = (work[i * 3 + 2] - pal[bk][2]) * strength * cw;
 
                 void Add(int xx, int yy, double f)
                 {

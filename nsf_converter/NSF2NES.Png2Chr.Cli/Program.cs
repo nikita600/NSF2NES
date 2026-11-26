@@ -48,6 +48,7 @@ public static class Program
                 case "--fit": o.Fit = Next(a); break;
                 case "--dither": o.Dither = Next(a); break;
                 case "--grayscale": o.Grayscale = true; break;
+                case "--tint": o.TintHues = int.Parse(Next(a)); break;
                 case "--dither-strength": o.DitherStrength = double.Parse(Next(a), CultureInfo.InvariantCulture); break;
                 case "--backdrop": o.Backdrop = ParseInt(Next(a)); break;
                 case "--bg-palettes": o.BgPalettes = int.Parse(Next(a)); break;
@@ -136,6 +137,7 @@ Options:
   --dither <mode>          none | fs (Floyd-Steinberg) | ordered (Bayer 4x4)
   --dither-strength <f>    dither strength (0.85)
   --grayscale              only the four NES grays, auto-levels
+  --tint <n>               background palettes are lightness ramps of n auto-picked hues
   --backdrop <$0F|0x0F>    force the backdrop color
   --bg-palettes <n>        background palettes (4)
   --spr-palettes <n>       sprite palettes (4)

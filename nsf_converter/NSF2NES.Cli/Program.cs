@@ -7,17 +7,18 @@ if (cliArgs.Length > 0 && cliArgs[0] == "convert")
     cliArgs = cliArgs[1..];
 }
 
-// Image flags (--image, --image-gray, --image-dither, --image-dither-strength;
+// Image flags (--image, --image-gray, --image-tint, --image-dither, --image-dither-strength;
 // see NSF2NES.Core/ImageIncGenerator.cs). Pulled out before the rest of argument
 // parsing below so they can appear anywhere and don't interfere with the
 // single/-o/batch/drop forms.
 var remainingArgs = new List<string>(cliArgs);
-string? imagePath, ditherArg, strengthArg;
+string? imagePath, ditherArg, strengthArg, tintArg;
 try
 {
     imagePath = TakeFlagValue(remainingArgs, "--image");
     ditherArg = TakeFlagValue(remainingArgs, "--image-dither");
     strengthArg = TakeFlagValue(remainingArgs, "--image-dither-strength");
+    tintArg = TakeFlagValue(remainingArgs, "--image-tint");
 }
 catch (ArgumentException ex)
 {
@@ -26,8 +27,19 @@ catch (ArgumentException ex)
 }
 
 bool imageGray = remainingArgs.Remove("--image-gray");
-// Grayscale defaults to ordered dither (the four grays need it for mid-tones), color to none.
-string dither = ditherArg ?? (imageGray ? "ordered" : "none");
+int tintHues = 0;
+if (tintArg is not null && (!int.TryParse(tintArg, out tintHues) || tintHues is < 1 or > 3))
+{
+    Console.Error.WriteLine($"--image-tint must be 1, 2 or 3, got '{tintArg}'.");
+    return 1;
+}
+if (imageGray && tintHues > 0)
+{
+    Console.Error.WriteLine("--image-gray and --image-tint are mutually exclusive.");
+    return 1;
+}
+// Gray and tint default to ordered dither (a 4-level ramp needs it for mid-tones), color to none.
+string dither = ditherArg ?? (imageGray || tintHues > 0 ? "ordered" : "none");
 if (dither is not ("none" or "fs" or "ordered"))
 {
     Console.Error.WriteLine($"Unknown --image-dither mode '{dither}' (expected none, fs or ordered).");
@@ -43,7 +55,7 @@ if (strengthArg is not null
     return 1;
 }
 
-var imageSettings = new ImageSettings(imageGray, dither, ditherStrength);
+var imageSettings = new ImageSettings(imageGray, dither, ditherStrength, tintHues);
 cliArgs = remainingArgs.ToArray();
 
 int exitCode = Run(cliArgs, imagePath, imageSettings);
@@ -236,8 +248,9 @@ static void PrintUsage()
     Console.Error.WriteLine();
     Console.Error.WriteLine("  --image <picture.png>  Optional 128x128 PNG shown on the on-screen menu");
     Console.Error.WriteLine("  --image-gray           Convert the image in grayscale (keeps more detail)");
+    Console.Error.WriteLine("  --image-tint <1-3>     Like --image-gray, but in ramps of 1-3 hues picked from the image");
     Console.Error.WriteLine("  --image-dither <mode>  none | fs (Floyd-Steinberg) | ordered (default: ordered with");
-    Console.Error.WriteLine("                         --image-gray, none otherwise)");
+    Console.Error.WriteLine("                         --image-gray/--image-tint, none otherwise)");
     Console.Error.WriteLine("  --image-dither-strength <f>  Dither strength in (0, 1] (default 1.0)");
 }
 

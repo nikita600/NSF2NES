@@ -42,15 +42,16 @@ public partial class MainWindow : Window
         RefreshCeilingButton.Click += OnRefreshCeilingClick;
         CeilingStageList.SelectionChanged += (_, _) => UpdateCeilingImageControl();
         CeilingStageList.SelectedIndex = 3;
-        WireImageSettings(ImageGrayscaleBox, ImageDitherBox, ImageStrengthSlider, ImageStrengthText);
-        WireImageSettings(PreviewGrayscaleBox, PreviewDitherBox, PreviewStrengthSlider, PreviewStrengthText);
+        WireImageSettings(ImageModeBox, ImageDitherBox, ImageStrengthSlider, ImageStrengthText);
+        WireImageSettings(PreviewModeBox, PreviewDitherBox, PreviewStrengthSlider, PreviewStrengthText);
 
         AddHandler(DragDrop.DropEvent, OnDrop);
     }
 
-    // Same control set on the Convert and Image preview tabs. Turning grayscale on
-    // switches "None" to ordered dither, which the four grays need for mid-tones.
-    private static void WireImageSettings(CheckBox grayscale, ComboBox dither, Slider strength, TextBlock strengthText)
+    // Same control set on the Convert and Image preview tabs. Mode tags: 0 = color,
+    // -1 = grayscale, 1-3 = tint hues. Leaving color switches "None" to ordered
+    // dither, which a 4-level ramp needs for mid-tones.
+    private static void WireImageSettings(ComboBox mode, ComboBox dither, Slider strength, TextBlock strengthText)
     {
         void Sync()
         {
@@ -58,9 +59,9 @@ public partial class MainWindow : Window
             strengthText.Text = strength.Value.ToString("0.00");
         }
 
-        grayscale.Click += (_, _) =>
+        mode.SelectionChanged += (_, _) =>
         {
-            if (grayscale.IsChecked == true && dither.SelectedIndex == 0)
+            if (ModeTag(mode) != 0 && dither.SelectedIndex == 0)
             {
                 dither.SelectedIndex = 2;
             }
@@ -76,10 +77,13 @@ public partial class MainWindow : Window
         Sync();
     }
 
-    private static ImageSettings ReadImageSettings(CheckBox grayscale, ComboBox dither, Slider strength) => new(
-        Grayscale: grayscale.IsChecked == true,
+    private static int ModeTag(ComboBox mode) => int.Parse((mode.SelectedItem as ComboBoxItem)?.Tag as string ?? "0");
+
+    private static ImageSettings ReadImageSettings(ComboBox mode, ComboBox dither, Slider strength) => new(
+        Grayscale: ModeTag(mode) < 0,
         Dither: (dither.SelectedItem as ComboBoxItem)?.Tag as string ?? "none",
-        DitherStrength: Math.Round(strength.Value, 2));
+        DitherStrength: Math.Round(strength.Value, 2),
+        TintHues: Math.Max(0, ModeTag(mode)));
 
     private async void OnAddFilesClick(object? sender, RoutedEventArgs e)
     {
@@ -168,7 +172,7 @@ public partial class MainWindow : Window
         string[] inputs = [.. _files];
         string? outputFolder = string.IsNullOrWhiteSpace(OutputFolderBox.Text) ? null : OutputFolderBox.Text;
         string? imagePath = string.IsNullOrWhiteSpace(ImagePathBox.Text) ? null : ImagePathBox.Text;
-        ImageSettings imageSettings = ReadImageSettings(ImageGrayscaleBox, ImageDitherBox, ImageStrengthSlider);
+        ImageSettings imageSettings = ReadImageSettings(ImageModeBox, ImageDitherBox, ImageStrengthSlider);
 
         _isConverting = true;
         ConvertButton.IsEnabled = false;
@@ -320,7 +324,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        ImageSettings settings = ReadImageSettings(PreviewGrayscaleBox, PreviewDitherBox, PreviewStrengthSlider);
+        ImageSettings settings = ReadImageSettings(PreviewModeBox, PreviewDitherBox, PreviewStrengthSlider);
         RefreshPreviewButton.IsEnabled = false;
         PreviewStatusText.Text = "Rendering…";
 

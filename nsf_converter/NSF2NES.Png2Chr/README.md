@@ -21,6 +21,7 @@ dotnet run --project nsf_converter/NSF2NES.Png2Chr.Cli -- decode out    # rebuil
 | `--fit` | `contain` | `contain` / `stretch` / `crop` / `none` |
 | `--dither`, `--dither-strength` | `none`, 0.85 | `none` / `fs` (Floyd-Steinberg) / `ordered` (Bayer 4x4) on the background |
 | `--grayscale` | off | only the four NES grays, auto-levels |
+| `--tint <n>` | off | background palettes are lightness ramps of `n` auto-picked hues, auto-levels |
 | `--backdrop` | auto | force backdrop, e.g. `$0F` |
 | `--bg-palettes` / `--spr-palettes` | 4 / 4 | palette count |
 | `--sprite-height` | 8 | `8` or `16` |

@@ -32,7 +32,14 @@
                     <Button Grid.Row="1" Grid.Column="2" x:Name="BrowseImageButton" Content="Browse…" />
 
                     <StackPanel Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,4,0,0" Orientation="Horizontal" Spacing="8">
-                        <CheckBox x:Name="ImageGrayscaleBox" Content="Grayscale" />
+                        <TextBlock Text="Mode:" VerticalAlignment="Center" />
+                        <ComboBox x:Name="ImageModeBox" SelectedIndex="0" MinWidth="120">
+                            <ComboBoxItem Content="Color" Tag="0" />
+                            <ComboBoxItem Content="Grayscale" Tag="-1" />
+                            <ComboBoxItem Content="Tint, 1 hue" Tag="1" />
+                            <ComboBoxItem Content="Tint, 2 hues" Tag="2" />
+                            <ComboBoxItem Content="Tint, 3 hues" Tag="3" />
+                        </ComboBox>
                         <TextBlock Text="Dither:" VerticalAlignment="Center" Margin="8,0,0,0" />
                         <ComboBox x:Name="ImageDitherBox" SelectedIndex="0" MinWidth="150">
                             <ComboBoxItem Content="None" Tag="none" />
@@ -73,7 +80,14 @@
                     <Button Grid.Column="3" x:Name="RefreshPreviewButton" Content="Generate preview" />
 
                     <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="3" Margin="0,8,0,0" Orientation="Horizontal" Spacing="8">
-                        <CheckBox x:Name="PreviewGrayscaleBox" Content="Grayscale" />
+                        <TextBlock Text="Mode:" VerticalAlignment="Center" />
+                        <ComboBox x:Name="PreviewModeBox" SelectedIndex="0" MinWidth="120">
+                            <ComboBoxItem Content="Color" Tag="0" />
+                            <ComboBoxItem Content="Grayscale" Tag="-1" />
+                            <ComboBoxItem Content="Tint, 1 hue" Tag="1" />
+                            <ComboBoxItem Content="Tint, 2 hues" Tag="2" />
+                            <ComboBoxItem Content="Tint, 3 hues" Tag="3" />
+                        </ComboBox>
                         <TextBlock Text="Dither:" VerticalAlignment="Center" Margin="8,0,0,0" />
                         <ComboBox x:Name="PreviewDitherBox" SelectedIndex="0" MinWidth="150">
                             <ComboBoxItem Content="None" Tag="none" />
