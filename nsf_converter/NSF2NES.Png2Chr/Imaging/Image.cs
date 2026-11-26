@@ -4,14 +4,14 @@ using System.IO.Compression;
 namespace NSF2NES.Png2Chr;
 
 /// <summary>
-/// Минимальный PNG без внешних зависимостей: чтение (типы 0/2/3/4/6,
-/// глубина 1/2/4/8/16, без interlace) и запись (truecolor 8 бит).
+/// Minimal dependency-free PNG: read (color types 0/2/3/4/6, bit depth
+/// 1/2/4/8/16, no interlace) and write (8-bit truecolor).
 /// </summary>
 public sealed class Image
 {
     public int Width;
     public int Height;
-    /// <summary>RGB, 3 байта на пиксель, построчно.</summary>
+    /// <summary>RGB, 3 bytes per pixel, row-major.</summary>
     public byte[] Rgb;
 
     public Image(int w, int h)
@@ -27,14 +27,14 @@ public sealed class Image
         return (Rgb[i], Rgb[i + 1], Rgb[i + 2]);
     }
 
-    // ---------------------------------------------------------------- чтение
+    // ------------------------------------------------------------------ read
 
     public static Image Load(string path)
     {
         byte[] data = File.ReadAllBytes(path);
         ReadOnlySpan<byte> sig = stackalloc byte[] { 137, 80, 78, 71, 13, 10, 26, 10 };
         if (data.Length < 8 || !data.AsSpan(0, 8).SequenceEqual(sig))
-            throw new InvalidDataException($"{path}: это не PNG");
+            throw new InvalidDataException($"{path}: not a PNG");
 
         int pos = 8;
         int width = 0, height = 0, bitDepth = 8, colorType = 6, interlace = 0;
@@ -47,7 +47,7 @@ public sealed class Image
             string type = System.Text.Encoding.ASCII.GetString(data, pos + 4, 4);
             int dataStart = pos + 8;
             if (len < 0 || dataStart + len > data.Length)
-                throw new InvalidDataException("повреждённый PNG-чанк");
+                throw new InvalidDataException("corrupt PNG chunk");
 
             switch (type)
             {
@@ -69,9 +69,9 @@ public sealed class Image
             if (type == "IEND") break;
         }
 
-        if (width <= 0 || height <= 0) throw new InvalidDataException("нет IHDR");
+        if (width <= 0 || height <= 0) throw new InvalidDataException("missing IHDR");
         if (interlace != 0)
-            throw new NotSupportedException("interlaced PNG не поддерживается, пересохрани без Adam7");
+            throw new NotSupportedException("interlaced PNG is not supported, re-save without Adam7");
 
         idat.Position = 0;
         byte[] raw;
@@ -96,7 +96,7 @@ public sealed class Image
         byte[] prev = new byte[stride];
         for (int y = 0; y < height; y++)
         {
-            if (rp >= raw.Length) throw new InvalidDataException("PNG обрезан");
+            if (rp >= raw.Length) throw new InvalidDataException("truncated PNG");
             int filter = raw[rp++];
             var cur = new byte[stride];
             Array.Copy(raw, rp, cur, 0, Math.Min(stride, raw.Length - rp));
@@ -115,7 +115,7 @@ public sealed class Image
                     2 => (byte)(v + b),
                     3 => (byte)(v + (a + b) / 2),
                     4 => (byte)(v + Paeth(a, b, c)),
-                    _ => throw new InvalidDataException($"неизвестный фильтр {filter}")
+                    _ => throw new InvalidDataException($"unknown filter {filter}")
                 };
             }
             Array.Copy(cur, 0, lines, y * stride, stride);
@@ -153,7 +153,7 @@ public sealed class Image
                 }
                 else
                 {
-                    // 1/2/4 бита: только grayscale и palette
+                    // 1/2/4 bits: grayscale and palette only
                     int bitPos = x * bitDepth;
                     int byteIdx = rowOff + bitPos / 8;
                     int shift = 8 - bitDepth - (bitPos % 8);
@@ -183,7 +183,7 @@ public sealed class Image
         return pb <= pc ? b : c;
     }
 
-    // ---------------------------------------------------------------- запись
+    // ----------------------------------------------------------------- write
 
     public void Save(string path)
     {
@@ -201,7 +201,7 @@ public sealed class Image
         var rawMs = new MemoryStream((stride + 1) * Height);
         for (int y = 0; y < Height; y++)
         {
-            rawMs.WriteByte(0);                       // фильтр None
+            rawMs.WriteByte(0);                       // filter None
             rawMs.Write(Rgb, y * stride, stride);
         }
 
@@ -253,9 +253,9 @@ public sealed class Image
         return c ^ 0xFFFFFFFFu;
     }
 
-    // --------------------------------------------------------------- ресайз
+    // ---------------------------------------------------------------- resize
 
-    /// <summary>Разделимый ресайз с ядром Ланцоша (a=3).</summary>
+    /// <summary>Separable Lanczos resize (a=3).</summary>
     public Image Resize(int nw, int nh)
     {
         if (nw == Width && nh == Height) return this;
@@ -285,7 +285,7 @@ public sealed class Image
         double support = scale < 1.0 ? 3.0 / scale : 3.0;
         double invScale = scale < 1.0 ? scale : 1.0;
 
-        // веса считаем один раз на выходную координату
+        // weights computed once per output coordinate
         var offsets = new int[target][];
         var weights = new double[target][];
         for (int i = 0; i < target; i++)

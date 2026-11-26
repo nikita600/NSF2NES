@@ -3,8 +3,8 @@ using System.Text.RegularExpressions;
 namespace NSF2NES.Png2Chr;
 
 /// <summary>
-/// Собирает картинку обратно из бинарников строго по правилам PPU.
-/// Нужен, чтобы убедиться: эмулятор покажет ровно то же, что в превью.
+/// Rebuilds the image from the output binaries strictly by PPU rules,
+/// to verify an emulator will show exactly what the preview shows.
 /// </summary>
 public static class Decoder
 {
@@ -36,7 +36,7 @@ public static class Decoder
         int W = tw * 8, H = th * 8;
         var img = new Image(W, H);
 
-        // фон
+        // background
         for (int ty = 0; ty < th; ty++)
             for (int tx = 0; tx < tw; tx++)
             {
@@ -55,7 +55,7 @@ public static class Decoder
                     }
             }
 
-        // спрайты: меньший индекс в OAM = выше приоритет, поэтому рисуем с конца
+        // sprites: lower OAM index = higher priority, so draw from the end
         for (int i = 63; i >= 0; i--)
         {
             int y = oam[i * 4], tile = oam[i * 4 + 1], attr = oam[i * 4 + 2], x = oam[i * 4 + 3];
@@ -85,7 +85,7 @@ public static class Decoder
 
         string outFile = outPath ?? Path.Combine(dir, "decoded.png");
         img.Save(outFile);
-        Console.WriteLine($"собрано -> {outFile}");
+        Console.WriteLine($"decoded -> {outFile}");
 
         string refPath = Path.Combine(dir, "preview_final.png");
         if (File.Exists(refPath))
@@ -98,8 +98,8 @@ public static class Decoder
                     if (refImg.Rgb[i * 3] != img.Rgb[i * 3] ||
                         refImg.Rgb[i * 3 + 1] != img.Rgb[i * 3 + 1] ||
                         refImg.Rgb[i * 3 + 2] != img.Rgb[i * 3 + 2]) diff++;
-                Console.WriteLine("совпадение с preview_final.png: " +
-                                  (diff == 0 ? "полное" : $"различий {diff} px"));
+                Console.WriteLine("match with preview_final.png: " +
+                                  (diff == 0 ? "exact" : $"{diff} px differ"));
             }
         }
     }

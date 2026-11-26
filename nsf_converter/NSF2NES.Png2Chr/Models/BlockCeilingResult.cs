@@ -6,13 +6,11 @@ public sealed class BlockCeilingResult
     public Image Target = null!, BgImage = null!, SprImage = null!, FinalImage = null!;
 
     /// <summary>
-    /// Все различные индексы NesPalette.Usable, реально встретившиеся хоть
-    /// в одном блоке (фон или спрайт), отсортированные по возрастанию.
-    /// Blocks независимы, так что это не "палитра" в смысле железа - просто
-    /// список цветов, которые в сумме понадобились. На реальном железе
-    /// единовременно видно не больше 25 (13 фоновых + 12 спрайтовых, минус
-    /// пересечения) - если тут заметно больше, это наглядно показывает, что
-    /// результат не собираем на PPU.
+    /// All distinct NesPalette.Usable indices used by any block (background
+    /// or sprite), sorted ascending. Blocks are independent, so this is not a
+    /// hardware palette, just the total set of colors needed. Real hardware
+    /// shows at most 25 at once (13 background + 12 sprite); a much larger
+    /// count shows the result can't be built on the PPU.
     /// </summary>
     public int[] UsedColors = [];
 }

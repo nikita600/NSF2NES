@@ -5,22 +5,20 @@ namespace NSF2NES.Png2Chr;
 public static partial class Converter
 {
     /// <summary>
-    /// Диагностический "потолок качества", не привязанный к реальному
-    /// железу: картинка режется на независимые блоки BlockSize x BlockSize
-    /// (16 или 32), и КАЖДЫЙ блок получает свои собственные 4 фоновых цвета
-    /// (<see cref="BestColorsFromHist"/> с fixedC=-1 - без общего для всего
-    /// экрана backdrop) и свои 3 спрайтовых цвета поверх
-    /// (<see cref="FitSpritePalette"/>), без бюджета OAM/scanline и без
-    /// ограничения "максимум 4 палитры на весь экран" - на реальном железе
-    /// с этим бюджетом ROM не собрать, зато честно видно, сколько качества
-    /// в принципе даёт связка фон+спрайт (до 7 цветов на блок), если бы
-    /// бюджет палитр и спрайтов был неограничен - в отличие от
-    /// <see cref="Run"/>, где оба бюджета жёсткие и общие на весь экран.
+    /// Diagnostic quality ceiling, not bound to real hardware: the image is
+    /// split into independent BlockSize x BlockSize blocks (16 or 32), and
+    /// each block gets its own 4 background colors
+    /// (<see cref="BestColorsFromHist"/> with fixedC=-1, no shared backdrop)
+    /// plus its own 3 sprite colors (<see cref="FitSpritePalette"/>), with no
+    /// OAM/scanline budget and no 4-palettes-per-screen limit. The result
+    /// can't be built into a ROM; it shows the best a background+sprite pair
+    /// could do (up to 7 colors per block) compared to <see cref="Run"/>,
+    /// where both budgets are hard and screen-wide.
     /// </summary>
     public static BlockCeilingResult RunBlockCeiling(BlockCeilingOptions o)
     {
         if (o.BlockSize != 16 && o.BlockSize != 32)
-            throw new ArgumentException("BlockSize должен быть 16 или 32");
+            throw new ArgumentException("BlockSize must be 16 or 32");
 
         Image src = Image.Load(o.Input);
         int bs = o.BlockSize;
@@ -59,8 +57,8 @@ public static partial class Converter
             int x0 = bx * bs, y0 = by * bs;
             int n = bs * bs;
 
-            // собственная 4-цветная фоновая палитра этого блока, без
-            // привязки к backdrop или палитрам соседних блоков
+            // this block's own 4-color background palette, independent of
+            // the backdrop and neighboring blocks' palettes
             var hist = new double[NU];
             for (int dy = 0; dy < bs; dy++)
                 for (int dx = 0; dx < bs; dx++)
@@ -95,8 +93,8 @@ public static partial class Converter
                     blockBgCol[j] = (byte)bk;
                 }
 
-            // собственная 3-цветная спрайтовая палитра поверх остатка
-            // ошибки фона - весь блок разом, никакого бюджета OAM
+            // this block's own 3-color sprite palette over the remaining
+            // background error - whole block at once, no OAM budget
             int[] sprCols = FitSpritePalette(new[] { blockQu }, new[] { blockBgCost }, new List<int> { 0 }, 3);
 
             for (int dy = 0; dy < bs; dy++)

@@ -1,192 +1,62 @@
-# png2chr (C#) — PNG → NES CHR/nametable/палитра, два слоя (фон + спрайты)
+# png2chr
 
-Порт питоновской версии на .NET 8. Раскладывает картинку на **слой фона**
-и **слой спрайтов**, чтобы обойти цветовые ограничения NES: до 25 цветов
-на экран (13 фоновых + 12 спрайтовых) и до 6 цветов в одном 8×8 тайле
-за счёт прозрачных пикселей спрайта.
+Converts a PNG into NES CHR/nametable/attributes/palette/OAM using two layers
+(background + sprites). Sprites paint over the background where it can't hit the
+target color, giving up to 25 colors per screen and up to 7 per 16x16 block.
 
-## Сборка и запуск
+`NSF2NES.Png2Chr` is the library (used by `NSF2NES.Core` and `NSF2NES.Gui`);
+`NSF2NES.Png2Chr.Cli` is the `png2chr` executable. No external dependencies.
 
-Код разложен на два проекта: `NSF2NES.Png2Chr` — библиотека (весь алгоритм,
-без `Main`; её же как DLL подключают `NSF2NES.Core` и `NSF2NES.Gui`) и
-`NSF2NES.Png2Chr.Cli` — тонкая обвязка с разбором аргументов, которая
-собирается в исполняемый `png2chr`. Оба — часть решения `nsf_converter`
-(`NSF2NES.slnx`), собираются вместе с остальными проектами:
-`dotnet build nsf_converter/NSF2NES.slnx`.
+## Usage
 
-```bash
-cd nsf_converter/NSF2NES.Png2Chr.Cli
-dotnet build -c Release
-dotnet run -c Release -- picture.png -o out --sprite-height 16
-dotnet run -c Release -- decode out          # проверка: собрать картинку обратно
+```
+dotnet run --project nsf_converter/NSF2NES.Png2Chr.Cli -- picture.png -o out --sprite-height 16
+dotnet run --project nsf_converter/NSF2NES.Png2Chr.Cli -- decode out    # rebuild image from output to verify
 ```
 
-Или собрать самодостаточный бинарник:
-
-```bash
-dotnet publish -c Release -r linux-x64 --self-contained
-# win-x64 / osx-arm64 — по вкусу
-./bin/Release/net8.0/linux-x64/publish/png2chr picture.png -o out
-```
-
-**Зависимостей нет вообще.** PNG читается и пишется своим кодом поверх
-`System.IO.Compression.ZLibStream`, ресайз — свой Ланцош-3. В отдельном
-standalone-проекте это позволяло держать пустой `NuGet.config` и собираться
-без сети; здесь такого файла нет — `NSF2NES.Core.Tests` в том же решении
-тянет пакеты (xunit и т.д.), так что restore идёт через обычные источники
-NuGet на уровне решения.
-
-## Файлы
-
-Каждый класс — в своём файле, файлы разложены по папкам:
-
-| Файл | Что внутри |
-|---|---|
-| `Imaging/Image.cs` | чтение PNG (типы 0/2/3/4/6, глубина 1/2/4/8/16, без interlace), запись truecolor, ресайз |
-| `Imaging/NesPalette.cs` | мастер-палитра 2C02, список безопасных цветов, перевод в CIE Lab, матрица расстояний |
-| `Models/Options.cs` | параметры `Converter.Run` |
-| `Models/ConvertResult.cs` | результат `Converter.Run`: тайлы, карты, палитры, превью-слои |
-| `Models/BlockCeilingOptions.cs` | параметры `Converter.RunBlockCeiling` |
-| `Models/BlockCeilingResult.cs` | результат `Converter.RunBlockCeiling` |
-| `Conversion/Converter.cs` | основной алгоритм: подбор палитр фона, слой спрайтов, редукция тайлов |
-| `Conversion/Converter.BlockCeiling.cs` | `Converter` (partial): диагностический потолок качества без бюджета железа |
-| `Conversion/Writer.cs` | CHR, nametable, attributes, OAM, палитры, превью, отчёт |
-| `Conversion/Decoder.cs` | обратная сборка по правилам PPU для самопроверки |
-| `../NSF2NES.Png2Chr.Cli/Program.cs` | разбор аргументов, точка входа `png2chr` |
-
-## Как это работает
-
-1. **Квантизация.** Пиксели переводятся в CIE Lab и матчатся к 53 безопасным
-   цветам палитры 2C02 (`$x0`–`$xC` + `$0F`). `$0D` и `$xE/$xF` исключены:
-   на железе это чёрный, а `$0D` ещё и портит сигнал.
-
-2. **Подбор фона.** Экран режется на блоки 16×16 (гранулярность attribute table).
-   Для каждого блока строится гистограмма цветов, дальше k-medoids по блокам:
-   4 палитры × 3 цвета + общий backdrop. Backdrop перебирается по кандидатам,
-   побеждает тот, что даёт минимальную суммарную ошибку.
-
-3. **Карта ошибки.** Фон рендерится, считается ошибка по каждому 8×8 (или 8×16) юниту,
-   дальше суммируется по метатайлам 16×16 (тот же блок, что и у фоновых палитр).
-
-4. **Слой спрайтов, целыми метатайлами.** Кандидат в спрайты — не отдельный
-   юнит, а весь метатайл разом: у него одна общая спрайтовая палитра на все
-   2-4 своих юнита, и он либо получает их все, либо ни одного. Это специально
-   сделано так, чтобы честно реализовать до 7 цветов (4 фоновых + 3
-   спрайтовых) по всей площади блока, а не только в его худшем куске, пока
-   остальная часть того же метатайла осталась бы на 4 цветах. Для каждого
-   пикселя юнита выбирается минимум из «нарисовать цветом спрайта» и «оставить
-   прозрачным и показать фон» — спрайт чинит только то, что фон реально
-   запорол. Бюджет OAM (`--max-sprites`) тратится сразу на все юниты
-   принятого метатайла; лимит на сканлайн (`--max-per-scanline`) проверяется
-   по всем его тайловым строкам разом — частичное покрытие блока запрещено.
-
-5. **Итерации.** Пиксели, закрытые непрозрачным спрайтом, исключаются из
-   гистограмм фона, палитры переподбираются, цикл повторяется (`--iters`).
-
-6. **Редукция тайлов.** Pattern table — 256 тайлов. Если уникальных больше,
-   набор выбирается жадным facility-location: на каждом шаге добавляется тайл,
-   максимально снижающий суммарную ошибку замены с учётом палитры конкретной
-   ячейки. Этот шаг распараллелен через `Parallel.For`.
-
-## Ограничения железа, которые учитываются
-
-- палитра фона выбирается блоками 16×16, а не по тайлам;
-- спрайты тоже выделяются блоками 16×16 (метатайл целиком или ничего) —
-  за счёт этого в одном метатайле реально достижимы до 7 цветов (4 фоновых
-  + 3 спрайтовых), а не только в его отдельных 8×8-кусках;
-- цвет 0 общий для всех четырёх палитр (backdrop);
-- у спрайта цвет 0 — прозрачность, остаётся 3 своих цвета;
-- максимум 64 спрайта в OAM, максимум 8 на строку сканирования;
-- спрайт нельзя поставить на нулевую строку сканирования (OAM.y рисуется
-  со сдвигом +1), поэтому верхний ряд тайлов спрайтами не чинится (а в
-  режиме 8×16 весь верхний ряд метатайлов вообще не может получить спрайт);
-- в режиме 8×16 индекс тайла в OAM чётный, нижняя половина — следующий тайл.
-
-## Ключи
-
-| Ключ | По умолчанию | Что делает |
+| Option | Default | |
 |---|---|---|
-| `-o, --out` | `nes_out` | каталог результата |
-| `--tiles-w / --tiles-h` | 32 / 30 | размер экрана в тайлах |
+| `-o, --out` | `nes_out` | output directory |
+| `--tiles-w / --tiles-h` | 32 / 30 | screen size in tiles |
 | `--fit` | `contain` | `contain` / `stretch` / `crop` / `none` |
-| `--dither` | выкл | Флойд–Стейнберг на слое фона |
-| `--dither-strength` | 0.85 | сила диффузии ошибки |
-| `--backdrop` | авто | зафиксировать backdrop: `$0F` или `0x0F` |
-| `--bg-palettes` / `--spr-palettes` | 4 / 4 | число палитр |
-| `--sprite-height` | 8 | `8` или `16` |
-| `--max-sprites` | 64 | бюджет OAM |
-| `--max-per-scanline` | 8 | `0` снимает лимит (мерцание / MMC-трюки) |
-| `--min-gain` | 1.0 | порог выигрыша для траты спрайта |
-| `--iters` | 3 | итераций перекроя фон↔спрайты |
-| `--bg-tile-limit` | 256 | лимит тайлов pattern table фона |
-| `--reserve-blank` | выкл | зарезервировать тайл 0 пустым |
-| `--no-sprites` | выкл | только фон, для сравнения |
-| `--pad-chr` | выкл | добить CHR нулями до полного банка |
+| `--dither`, `--dither-strength` | off, 0.85 | Floyd-Steinberg on the background |
+| `--backdrop` | auto | force backdrop, e.g. `$0F` |
+| `--bg-palettes` / `--spr-palettes` | 4 / 4 | palette count |
+| `--sprite-height` | 8 | `8` or `16` |
+| `--max-sprites` | 64 | OAM budget |
+| `--max-per-scanline` | 8 | `0` = unlimited |
+| `--min-gain` | 1.0 | minimum gain to spend a sprite |
+| `--iters` | 3 | background/sprite refit iterations |
+| `--bg-tile-limit` | 256 | background tile limit |
+| `--reserve-blank` | off | keep tile 0 blank |
+| `--no-sprites` | off | background only |
+| `--pad-chr` | off | pad CHR to a full bank |
 
-## Что на выходе
+## Output
 
-| Файл | Содержимое |
+| File | Contents |
 |---|---|
-| `bg.chr`, `spr.chr` | pattern tables, 2bpp, 16 байт на тайл (сначала low-плоскость, потом high) |
-| `nametable.bin` | индексы тайлов |
-| `attributes.bin` | 64 байта attribute table |
-| `nametable_full.bin` | 1 КБ: nametable + attributes, готово для заливки в `$2000` |
-| `oam.bin` | 256 байт, записи `y-1, tile, attr, x`; неиспользуемые забиты `$FF` |
-| `palette.bin` | 32 байта для `$3F00`–`$3F1F` |
-| `palette.inc` | то же в виде `.byte $..` |
-| `preview_final / _bg / _sprites / _compare.png` | превью результата и слоёв |
-| `report.json` | палитры, число цветов, тайлов, спрайтов, PSNR |
+| `bg.chr`, `spr.chr` | 2bpp pattern tables |
+| `nametable.bin`, `attributes.bin` | tile indices, 64-byte attribute table |
+| `nametable_full.bin` | both, 1KB, ready for `$2000` |
+| `oam.bin` | 256 bytes, unused entries `$FF` |
+| `palette.bin`, `palette.inc` | 32 bytes for `$3F00-$3F1F` |
+| `preview_*.png` | final/background/sprites/compare previews |
+| `report.json` | palettes, color/tile/sprite counts, PSNR |
 
-## Загрузка в игре (набросок на 6502)
+## How it works
 
-```asm
-    ; палитра
-    bit $2002
-    lda #$3F
-    sta $2006
-    lda #$00
-    sta $2006
-    ldx #0
-:   lda palette_data,x
-    sta $2007
-    inx
-    cpx #32
-    bne :-
+1. Quantize to the 53 safe 2C02 colors in CIE Lab.
+2. Fit background palettes per 16x16 block (k-medoids), trying several backdrops.
+3. Pick sprites by whole 16x16 metatile with one palette each, by error gain,
+   within OAM and per-scanline limits.
+4. Exclude sprite-covered pixels and refit (`--iters`).
+5. Reduce tiles to the limit via greedy facility location, measuring error in each cell's palette.
 
-    ; nametable + attributes (1 КБ из nametable_full.bin)
-    lda #$20
-    sta $2006
-    lda #$00
-    sta $2006
-    ; ... 1024 байта в $2007
+Details: [docs/png2chr-algorithm.md](../../docs/png2chr-algorithm.md).
 
-    ; OAM
-    lda #$02          ; страница, куда скопирован oam.bin
-    sta $4014
-```
+## Tips
 
-В `$2000` выстави биты выбора pattern table для фона и спрайтов, а для 8×16
-спрайтов — бит размера спрайтов (`$2000` bit 5).
-
-## Отличия от питоновской версии
-
-Раньше алгоритм был идентичен питоновской версии (числа сходились: те же
-палитры, то же число тайлов, тот же PSNR), с единственным расхождением —
-изредка иначе разрешались ничьи при сортировке кандидатов в спрайты.
-
-Это больше не так: отбор спрайтов (`--iters`) переписан так, чтобы бюджет
-выделялся целыми метатайлами 16×16, а не отдельными юнитами 8×8/8×16 (см.
-"Как это работает", пункт 4, и `docs/png2chr-algorithm.md` в корне
-репозитория) — числа с питоновским портом больше не совпадают 1:1.
-
-## Практические советы
-
-- Начинай без `--dither`. Дизеринг красив на градиентах, но взрывает число
-  уникальных тайлов и упирается в лимит 256.
-- `--sprite-height 16` почти всегда лучше для статичных экранов.
-- Если целишь не в железо, а в эмулятор — `--max-per-scanline 0` заметно
-  поднимает качество.
-- Смотри `preview_bg.png` и `preview_sprites.png` отдельно: сразу видно,
-  куда ушёл бюджет спрайтов.
-- `decode` собирает картинку строго по правилам PPU. «Совпадение полное» —
-  значит эмулятор покажет ровно то, что в превью.
+- Start without `--dither`: it blows up the unique tile count.
+- `--sprite-height 16` is usually better for static screens.
+- `--max-per-scanline 0` improves quality if you only target emulators.

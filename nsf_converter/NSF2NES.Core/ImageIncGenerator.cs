@@ -21,7 +21,7 @@ namespace NSF2NES.Core;
 /// two-layer mode - background tiles PLUS a sprite layer painted on top
 /// wherever the background alone can't hit the target color, exactly like
 /// png2chr's own full-screen conversion (see nsf_converter/NSF2NES.Png2Chr/README.md
-/// "Как это работает"). Background and sprite palettes live in entirely
+/// "How it works"). Background and sprite palettes live in entirely
 /// separate PPU palette RAM ($3F00-$3F0F vs $3F10-$3F1F), so only the
 /// background side needs to give up a palette to the font (see
 /// ImagePaletteBase) - sprites get the full 4-palette budget.

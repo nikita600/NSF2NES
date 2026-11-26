@@ -2,7 +2,7 @@ namespace NSF2NES.Png2Chr;
 
 public static class NesPalette
 {
-    /// <summary>Мастер-палитра 2C02, 64 записи (близко к FCEUX/Nestopia).</summary>
+    /// <summary>2C02 master palette, 64 entries (close to FCEUX/Nestopia).</summary>
     public static readonly int[][] Master =
     {
         new[]{0x54,0x54,0x54}, new[]{0x00,0x1E,0x74}, new[]{0x08,0x10,0x90}, new[]{0x30,0x00,0x88},
@@ -24,14 +24,14 @@ public static class NesPalette
     };
 
     /// <summary>
-    /// Безопасные индексы: $x0..$xC во всех четырёх строках плюс $0F.
-    /// $0D "чернее чёрного" и портит сигнал, $xD/$xE/$xF на железе просто чёрные.
+    /// Safe indices: $x0..$xC in all four rows plus $0F.
+    /// $0D is "blacker than black" and breaks the signal; $xD/$xE/$xF are plain black on hardware.
     /// </summary>
     public static readonly int[] Usable = BuildUsable();
 
     public static readonly double[][] UsableRgb;
     public static readonly double[][] UsableLab;
-    /// <summary>dE76^2 между разрешёнными цветами.</summary>
+    /// <summary>dE76^2 between allowed colors.</summary>
     public static readonly double[][] Dist;
 
     static NesPalette()

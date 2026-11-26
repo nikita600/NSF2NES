@@ -23,7 +23,7 @@ public static class Program
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine("ошибка: " + ex.Message);
+            Console.Error.WriteLine("error: " + ex.Message);
             return 1;
         }
     }
@@ -36,7 +36,7 @@ public static class Program
             string a = args[i];
             string Next(string name)
             {
-                if (i + 1 >= args.Length) throw new ArgumentException($"{name} требует значения");
+                if (i + 1 >= args.Length) throw new ArgumentException($"{name} requires a value");
                 return args[++i];
             }
 
@@ -61,15 +61,15 @@ public static class Program
                 case "--no-sprites": o.NoSprites = true; break;
                 case "--pad-chr": o.PadChr = true; break;
                 default:
-                    if (a.StartsWith("-")) throw new ArgumentException($"неизвестный ключ {a}");
-                    if (o.Input != null) throw new ArgumentException("указано больше одного входного файла");
+                    if (a.StartsWith("-")) throw new ArgumentException($"unknown option {a}");
+                    if (o.Input != null) throw new ArgumentException("more than one input file given");
                     o.Input = a;
                     break;
             }
         }
 
         if (o.Input == null) { Usage(); return 1; }
-        if (o.SpriteHeight is not (8 or 16)) throw new ArgumentException("--sprite-height должен быть 8 или 16");
+        if (o.SpriteHeight is not (8 or 16)) throw new ArgumentException("--sprite-height must be 8 or 16");
         if (o.Fit is not ("contain" or "stretch" or "crop" or "none"))
             throw new ArgumentException("--fit: contain | stretch | crop | none");
 
@@ -78,15 +78,15 @@ public static class Program
         var stats = Writer.Write(result, o);
         sw.Stop();
 
-        Console.WriteLine($"готово -> {o.Out}");
-        Console.WriteLine($"  уникальных цветов : {stats["colors"]}");
+        Console.WriteLine($"done -> {o.Out}");
+        Console.WriteLine($"  unique colors     : {stats["colors"]}");
         Console.WriteLine($"  backdrop          : {stats["backdrop"]}");
-        Console.WriteLine($"  BG тайлов         : {stats["bg_tiles"]}");
-        Console.WriteLine($"  спрайтовых тайлов : {stats["spr_tiles"]}");
-        Console.WriteLine($"  спрайтов          : {stats["sprites"]} (макс {stats["max_row"]} в ряду)");
-        Console.WriteLine($"  PSNR только фон   : {stats["psnr_bg"]} dB");
-        Console.WriteLine($"  PSNR фон+спрайты  : {stats["psnr_final"]} dB");
-        Console.WriteLine($"  время             : {sw.Elapsed.TotalSeconds:0.0} c");
+        Console.WriteLine($"  BG tiles          : {stats["bg_tiles"]}");
+        Console.WriteLine($"  sprite tiles      : {stats["spr_tiles"]}");
+        Console.WriteLine($"  sprites           : {stats["sprites"]} (max {stats["max_row"]} per row)");
+        Console.WriteLine($"  PSNR bg only      : {stats["psnr_bg"]} dB");
+        Console.WriteLine($"  PSNR bg+sprites   : {stats["psnr_final"]} dB");
+        Console.WriteLine($"  time              : {sw.Elapsed.TotalSeconds:0.0} s");
         return 0;
     }
 
@@ -98,7 +98,7 @@ public static class Program
         {
             string Next(string name)
             {
-                if (i + 1 >= args.Length) throw new ArgumentException($"{name} требует значения");
+                if (i + 1 >= args.Length) throw new ArgumentException($"{name} requires a value");
                 return args[++i];
             }
             switch (args[i])
@@ -106,12 +106,12 @@ public static class Program
                 case "-o": case "--out": outPath = Next(args[i]); break;
                 case "--sprite-height": sh = int.Parse(Next(args[i])); break;
                 default:
-                    if (args[i].StartsWith("-")) throw new ArgumentException($"неизвестный ключ {args[i]}");
+                    if (args[i].StartsWith("-")) throw new ArgumentException($"unknown option {args[i]}");
                     dir ??= args[i];
                     break;
             }
         }
-        if (dir == null) { Console.Error.WriteLine("укажи каталог с бинарниками"); return 1; }
+        if (dir == null) { Console.Error.WriteLine("specify the output directory to decode"); return 1; }
         Decoder.Run(dir, outPath, sh);
         return 0;
     }
@@ -123,28 +123,28 @@ public static class Program
 
     static void Usage()
     {
-        Console.WriteLine(@"png2chr -- PNG в двухслойную графику NES (фон + спрайты)
+        Console.WriteLine(@"png2chr -- PNG to two-layer NES graphics (background + sprites)
 
-  png2chr <input.png> [-o каталог] [ключи]
-  png2chr decode <каталог> [-o check.png]
+  png2chr <input.png> [-o dir] [options]
+  png2chr decode <dir> [-o check.png]
 
-Ключи:
-  -o, --out <dir>          каталог результата (по умолчанию nes_out)
-  --tiles-w / --tiles-h    размер экрана в тайлах (32 / 30)
-  --fit <режим>            contain | stretch | crop | none
-  --dither                 Флойд-Стейнберг на слое фона
-  --dither-strength <f>    сила диффузии ошибки (0.85)
-  --backdrop <$0F|0x0F>    зафиксировать backdrop
-  --bg-palettes <n>        палитр фона (4)
-  --spr-palettes <n>       палитр спрайтов (4)
-  --sprite-height <8|16>   размер спрайта (8)
-  --max-sprites <n>        бюджет OAM (64)
-  --max-per-scanline <n>   лимит спрайтов на строку, 0 = снять (8)
-  --min-gain <f>           порог выигрыша для траты спрайта (1.0)
-  --iters <n>              итераций перекроя фон<->спрайты (3)
-  --bg-tile-limit <n>      лимит тайлов pattern table фона (256)
-  --reserve-blank          зарезервировать тайл 0 пустым
-  --no-sprites             только фон
-  --pad-chr                добить CHR нулями до полного банка");
+Options:
+  -o, --out <dir>          output directory (default nes_out)
+  --tiles-w / --tiles-h    screen size in tiles (32 / 30)
+  --fit <mode>             contain | stretch | crop | none
+  --dither                 Floyd-Steinberg on the background layer
+  --dither-strength <f>    error diffusion strength (0.85)
+  --backdrop <$0F|0x0F>    force the backdrop color
+  --bg-palettes <n>        background palettes (4)
+  --spr-palettes <n>       sprite palettes (4)
+  --sprite-height <8|16>   sprite height (8)
+  --max-sprites <n>        OAM budget (64)
+  --max-per-scanline <n>   sprites per scanline, 0 = unlimited (8)
+  --min-gain <f>           minimum gain to spend a sprite (1.0)
+  --iters <n>              background<->sprite refit iterations (3)
+  --bg-tile-limit <n>      background pattern table tile limit (256)
+  --reserve-blank          reserve tile 0 as blank
+  --no-sprites             background only
+  --pad-chr                pad CHR with zeros to a full bank");
     }
 }

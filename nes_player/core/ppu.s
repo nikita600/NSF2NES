@@ -583,8 +583,8 @@ attr_block_row_done:
 
     ; Sprite layer: png2chr's second pass, painted on top wherever the
     ; background alone couldn't hit the target color (up to 3 more colors
-    ; per 8x8 cell via sprite priority) - see NSF2NES.Png2Chr/README.md "Как
-    ; это работает" and ImageIncGenerator.cs's type doc comment for the
+    ; per 8x8 cell via sprite priority) - see NSF2NES.Png2Chr/README.md "How
+    ; it works" and ImageIncGenerator.cs's type doc comment for the
     ; color-budget math.
 .if IMAGE_SPR_CHR_PAGES > 0
     lda #$10                  ; sprite pattern table 1 ($1000) - entirely

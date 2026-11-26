@@ -41,7 +41,7 @@ public static class Writer
         if (o.PadChr) while (sprChr.Count < 4096) sprChr.Add(0);
         File.WriteAllBytes(P("spr.chr"), sprChr.ToArray());
         if (r.SprTiles.Length > 256)
-            Console.WriteLine($"ВНИМАНИЕ: спрайтовых тайлов {r.SprTiles.Length} > 256");
+            Console.WriteLine($"WARNING: {r.SprTiles.Length} sprite tiles > 256");
 
         // ---- nametable
         var nt = new byte[tw * th];
@@ -83,7 +83,7 @@ public static class Writer
         }
         File.WriteAllBytes(P("oam.bin"), oam);
 
-        // ---- палитры
+        // ---- palettes
         int bd = NesPalette.Usable[r.Backdrop];
         var pal32 = new byte[32];
         for (int p = 0; p < 4; p++)
@@ -111,7 +111,7 @@ public static class Writer
         }
         File.WriteAllText(P("palette.inc"), inc.ToString());
 
-        // ---- превью
+        // ---- previews
         r.FinalImage.Save(P("preview_final.png"));
         r.BgImage.Save(P("preview_bg.png"));
 
@@ -138,7 +138,7 @@ public static class Writer
             }
         cmp.Save(P("preview_compare.png"));
 
-        // ---- отчёт
+        // ---- report
         double psnrFinal = Psnr(r.Target, r.FinalImage);
         double psnrBg = Psnr(r.Target, r.BgImage);
 

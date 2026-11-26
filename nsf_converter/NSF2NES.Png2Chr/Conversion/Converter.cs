@@ -12,11 +12,11 @@ public static partial class Converter
         int W = tw * 8, H = th * 8;
         int sh = o.SpriteHeight;
         if (sh == 16 && th % 2 != 0)
-            throw new ArgumentException("для спрайтов 8x16 высота в тайлах должна быть чётной");
+            throw new ArgumentException("8x16 sprites require an even tile height");
 
         Image target = LoadFitted(o.Input, W, H, o.Fit);
 
-        // Lab исходника
+        // source image in Lab
         var targetLab = new double[W * H * 3];
         for (int i = 0; i < W * H; i++)
         {
@@ -26,7 +26,7 @@ public static partial class Converter
             targetLab[i * 3 + 2] = lab[2];
         }
 
-        // ближайший разрешённый цвет NES на каждый пиксель
+        // nearest allowed NES color per pixel
         var qu = new int[W * H];
         for (int i = 0; i < W * H; i++)
         {
@@ -47,14 +47,14 @@ public static partial class Converter
         int bw = (tw + 1) / 2, bh = (th + 1) / 2;
         int nblocks = bw * bh;
 
-        // кандидаты в backdrop
+        // backdrop candidates
         var globalHist = new double[NU];
         foreach (int c in qu) globalHist[c]++;
         List<int> bdCandidates;
         if (o.Backdrop.HasValue)
         {
             int idx = NesPalette.IndexOfMaster(o.Backdrop.Value);
-            if (idx < 0) throw new ArgumentException($"цвет ${o.Backdrop.Value:X2} недоступен (запрещён на железе)");
+            if (idx < 0) throw new ArgumentException($"color ${o.Backdrop.Value:X2} is not allowed (unsafe on hardware)");
             bdCandidates = new List<int> { idx };
         }
         else
@@ -67,7 +67,7 @@ public static partial class Converter
         var mask = new bool[W * H];
         Array.Fill(mask, true);
 
-        // выбор backdrop по реальной стоимости подгонки фона
+        // pick the backdrop by actual background fit cost
         double bestCost = double.MaxValue;
         int backdrop = bdCandidates[0];
         int[][] bgPals = null;
@@ -79,16 +79,15 @@ public static partial class Converter
             if (cost < bestCost) { bestCost = cost; backdrop = bd; bgPals = pals; blkAssign = assign; }
         }
 
-        // ---------------------------------------------------- итерации BG<->SPR
+        // ---------------------------------------------------- BG<->SPR iterations
         int npxUnit = 8 * sh;
         int unitRows = th / (sh / 8);
         int nUnits = unitRows * tw;
 
-        // Метатайл 16x16 = 2x2 тайла = 4 юнита (sh=8) или 2 юнита (sh=16).
-        // Кандидаты в спрайты ниже - целые метатайлы, не отдельные юниты (см.
-        // BuildBlockUnits): так фон и спрайт вместе реально способны дать до
-        // 7 цветов равномерно по всей площади блока, а не только в его худшем
-        // куске, пока остальная часть того же метатайла остаётся на 4 цветах.
+        // A 16x16 metatile = 2x2 tiles = 4 units (sh=8) or 2 units (sh=16).
+        // Sprite candidates are whole metatiles, not single units (see
+        // BuildBlockUnits), so background+sprite give up to 7 colors across
+        // the whole block, not just in its worst part.
         List<int>[] blockUnits = BuildBlockUnits(bw, bh, tw, unitRows, sh);
 
         int[] chosenUnits = null;
@@ -108,7 +107,7 @@ public static partial class Converter
 
             if (o.NoSprites || o.MaxSprites <= 0) { chosenUnits = null; break; }
 
-            // ошибка фона по пикселям
+            // per-pixel background error
             var pxCost = new double[W * H];
             for (int y = 0; y < H; y++)
                 for (int x = 0; x < W; x++)
@@ -123,8 +122,8 @@ public static partial class Converter
             var unitCost = MakeUnitsD(pxCost, W, tw, sh, nUnits, npxUnit);
             var quUnits = MakeUnitsI(qu, W, tw, sh, nUnits, npxUnit);
 
-            // кандидаты - метатайлы с хотя бы одним валидным (не в нулевой
-            // строке) юнитом и ненулевой суммарной ошибкой фона
+            // candidates: metatiles with at least one valid (not in row 0)
+            // unit and nonzero total background error
             var candBlocks = new List<int>();
             var blockErrList = new List<double>();
             for (int b = 0; b < blockUnits.Length; b++)
@@ -138,9 +137,8 @@ public static partial class Converter
             }
             if (candBlocks.Count == 0) { chosenUnits = null; break; }
 
-            // все пиксели юнитов одного метатайла объединяются в одного
-            // кандидата, чтобы FitSprites подобрал ОДНУ общую палитру на весь
-            // блок, а не разные палитры для его соседних кусков
+            // merge all unit pixels of a metatile into one candidate so
+            // FitSprites picks ONE palette for the whole block
             var cu = new int[candBlocks.Count][];
             var cbg = new double[candBlocks.Count][];
             for (int bi = 0; bi < candBlocks.Count; bi++)
@@ -214,7 +212,7 @@ public static partial class Converter
             chosenPal = pickedPal.ToArray();
             sprPalettes = sPals;
 
-            // маска пикселей, закрытых непрозрачным спрайтом
+            // mask of pixels covered by an opaque sprite
             Array.Fill(mask, true);
             for (int k = 0; k < chosenUnits.Length; k++)
             {
@@ -232,12 +230,12 @@ public static partial class Converter
             }
         }
 
-        // ------------------------------------------------------- финальный рендер
+        // ------------------------------------------------------- final render
         var palLabF = PalLab(bgPals, backdrop);
         var palRgbF = PalRgb(bgPals, backdrop);
         var bgIdxF = RenderBackground(targetLab, blkAssign, palLabF, W, H, bw, o.Dither, o.DitherStrength);
 
-        // паттерны фона + редукция до лимита pattern table
+        // background patterns + reduction to the pattern table limit
         var bgPat = new byte[tw * th][];
         var cellPal = new int[tw * th];
         for (int t = 0; t < tw * th; t++)
@@ -251,7 +249,7 @@ public static partial class Converter
         }
         var (bgTiles, bgMap) = ReduceTiles(bgPat, cellPal, palLabF, o.BgTileLimit, o.ReserveBlank);
 
-        // пересобираем индексы фона уже после редукции
+        // rebuild background indices after reduction
         var bgIdx2 = new byte[W * H];
         for (int t = 0; t < tw * th; t++)
         {
@@ -292,7 +290,7 @@ public static partial class Converter
 
         if (chosenUnits != null)
         {
-            // стоимость фона пересчитываем под уже финальный фон
+            // recompute background cost against the final background
             var pxCost = new double[W * H];
             for (int i = 0; i < W * H; i++)
             {
@@ -338,7 +336,7 @@ public static partial class Converter
                 res.Oam.Add((y0, x0, chosenPal[k]));
             }
 
-            // CHR спрайтов: в режиме 8x16 тайлы идут парами
+            // sprite CHR: in 8x16 mode tiles come in pairs
             var sprTiles = new List<byte[]>();
             var sprMap = new List<int>();
             var seen = new Dictionary<string, int>();
@@ -377,7 +375,7 @@ public static partial class Converter
         return new string(ch);
     }
 
-    // ==================================================== загрузка и вписывание
+    // ==================================================== load and fit
     static Image LoadFitted(string path, int W, int H, string fit)
     {
         var img = Image.Load(path);
@@ -430,7 +428,7 @@ public static partial class Converter
         return outImg;
     }
 
-    // ================================================================== фон
+    // =========================================================== background
     static double[][] BlockHist(int[] qu, bool[] mask, int W, int bw, int bh)
     {
         var hist = new double[bw * bh][];
@@ -446,7 +444,7 @@ public static partial class Converter
         return hist;
     }
 
-    /// <summary>k-medoids по гистограмме: ncol цветов при фиксированном backdrop.</summary>
+    /// <summary>k-medoids over a histogram: ncol colors with a fixed backdrop.</summary>
     static int[] BestColorsFromHist(double[] hist, int fixedC, int ncol = 3, int iters = 10)
     {
         double total = 0;
@@ -552,7 +550,7 @@ public static partial class Converter
         int nblocks = hist.Length;
         var palettes = new List<int[]>();
 
-        // сиды: блоки с максимальной остаточной ошибкой
+        // seeds: blocks with the highest residual error
         var cur = new double[nblocks];
         var baseCost = new double[NU];
         for (int i = 0; i < NU; i++) baseCost[i] = D[i][backdrop];
@@ -716,7 +714,7 @@ public static partial class Converter
         return idx;
     }
 
-    // ============================================================== спрайты
+    // ============================================================== sprites
     static double[][] MakeUnitsD(double[] map, int W, int tw, int sh, int nUnits, int npx)
     {
         var r = new double[nUnits][];
@@ -742,18 +740,14 @@ public static partial class Converter
     }
 
     /// <summary>
-    /// Юниты (8x8 или 8x16 - размер спрайта), сгруппированные по метатайлу
-    /// 16x16px (тот же bw*bh, что и у фоновых палитр в FitBackground). Спрайты
-    /// выделяются ниже целыми группами: метатайл либо получает все свои
-    /// юниты из этого списка с одной общей палитрой (честные до 7 цветов на
-    /// всей площади блока - 4 фоновых + 3 спрайтовых), либо не получает ни
-    /// одного, без наполовину подправленных блоков.
+    /// Sprite units (8x8 or 8x16) grouped by 16x16 metatile (same bw*bh as
+    /// the background palettes in FitBackground). A metatile gets either all
+    /// of its units with one shared palette (up to 7 colors over the whole
+    /// block: 4 background + 3 sprite) or none.
     ///
-    /// Юниты нулевой тайловой строки исключены сразу: OAM.y хранится со
-    /// сдвигом -1, так что спрайт на нулевой строке экрана физически
-    /// невозможен независимо от того, какому метатайлу он принадлежит бы -
-    /// включать такой юнит в бюджет блока было бы нечестно (блок выглядел бы
-    /// "выгоднее", чем он реально может стать).
+    /// Units in tile row 0 are excluded: OAM.y is stored minus 1, so a sprite
+    /// can't appear on scanline 0, and counting such a unit would overstate
+    /// the block's gain.
     /// </summary>
     static List<int>[] BuildBlockUnits(int bw, int bh, int tw, int unitRows, int sh)
     {
@@ -788,7 +782,7 @@ public static partial class Converter
         return s;
     }
 
-    /// <summary>3 цвета спрайтовой палитры: пиксель может остаться прозрачным.</summary>
+    /// <summary>3 sprite palette colors; a pixel may stay transparent.</summary>
     static int[] FitSpritePalette(int[][] cu, double[][] cbg, IList<int> units, int ncol = 3, int iters = 8)
     {
         int n = 0;
@@ -845,7 +839,7 @@ public static partial class Converter
                 var forbidden = new HashSet<int>(busy);
                 for (int j = k + 1; j < ncol; j++) forbidden.Add(chosen[j]);
 
-                // сумма расстояний членов кластера до каждого кандидата
+                // sum of distances from cluster members to each candidate
                 var sums = new double[NU];
                 foreach (int i in members[k])
                 {
@@ -940,11 +934,11 @@ public static partial class Converter
         return (palettes, assign, cost);
     }
 
-    // ======================================================= редукция тайлов
+    // ======================================================= tile reduction
     /// <summary>
-    /// Сжимает набор паттернов до limit штук жадным facility-location:
-    /// на каждом шаге добавляется тайл, максимально снижающий суммарную
-    /// ошибку замены с учётом палитры конкретной ячейки.
+    /// Reduces the pattern set to limit tiles via greedy facility location:
+    /// each step adds the tile that most reduces total substitution error,
+    /// measured in each cell's own palette.
     /// </summary>
     public static (byte[][] tiles, int[] cellTile) ReduceTiles(
         byte[][] patterns, int[] cellPal, double[][][] palLab, int limit, bool reserveBlank)
@@ -969,9 +963,9 @@ public static partial class Converter
         if (J <= limit && !reserveBlank)
             return (uniq.ToArray(), inv);
 
-        // err[c*J + j] -- ошибка замены паттерна ячейки c на паттерн j
+        // err[c*J + j] -- error of replacing cell c's pattern with pattern j
         var err = new float[(long)N * J <= int.MaxValue ? N * J : 0];
-        if (err.Length == 0) throw new InvalidOperationException("слишком много тайлов");
+        if (err.Length == 0) throw new InvalidOperationException("too many tiles");
 
         int npal = palLab.Length;
         var dp = new double[npal][];
@@ -1039,7 +1033,7 @@ public static partial class Converter
 
             if (bestGain <= 0 && chosen.Count > 0)
             {
-                // выигрыша больше нет -- добираем любым ещё не выбранным
+                // no more gain -- fill with any not-yet-chosen tile
                 int rest = -1;
                 for (int j = 0; j < J; j++) if (!chosenSet.Contains(j)) { rest = j; break; }
                 if (rest < 0) break;

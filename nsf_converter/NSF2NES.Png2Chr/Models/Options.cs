@@ -9,12 +9,12 @@ public sealed class Options
     public string Fit = "contain";        // contain | stretch | crop | none
     public bool Dither = false;
     public double DitherStrength = 0.85;
-    public int? Backdrop = null;          // индекс мастер-палитры
+    public int? Backdrop = null;          // master palette index
     public int BgPalettes = 4;
     public int SprPalettes = 4;
     public int MaxSprites = 64;
     public int SpriteHeight = 8;          // 8 | 16
-    public int MaxPerScanline = 8;        // 0 = без лимита
+    public int MaxPerScanline = 8;        // 0 = unlimited
     public double MinGain = 1.0;
     public int Iters = 3;
     public int BgTileLimit = 256;
