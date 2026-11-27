@@ -33,12 +33,13 @@ public static class SongIncGenerator
     /// unchanged and sets NSF_APU_CAPTURE = 0.
     /// </param>
     public static string Generate(
-        NsfHeader header, string nsfAbsolutePath, long nsfDataLength, bool hasImage, TextAlign textAlign = TextAlign.Left,
+        NsfHeader header, string nsfAbsolutePath, long nsfDataLength, bool hasImage,
         (ApuCapturePlan Plan, string DataPath)? apuCapture = null)
     {
         bool capture = apuCapture is { Plan.Enabled: true };
         int pad = PadLength(header.LoadAddress);
-        var layout = Mapper31CfgGenerator.BankLayout.Compute(pad, nsfDataLength, hasImage);
+        bool hasTitles = SongText.HasTrackTitles(header);
+        var layout = Mapper31CfgGenerator.BankLayout.Compute(pad, nsfDataLength, hasImage, hasTitles);
         byte driverPageIndex = checked((byte)layout.DriverBankIndex);
 
         // Physical bank holding the --image PNG's CHR/nametable/palette/OAM
@@ -101,8 +102,9 @@ public static class SongIncGenerator
         sb.AppendLine($"NSF_PLAY_NEEDS_REG7_SWAP = {(playEntersDriverSlot ? 1 : 0)}");
         sb.AppendLine($"NSF_IMAGE_BANK    = {imageBankIndex}");
         sb.AppendLine($"NSF_IMAGE_SPR_BANK = {imageSprBankIndex}");
+        sb.AppendLine($"NSF_TITLES_BANK   = {(hasTitles ? layout.TitlesBankIndex : 0)}");
         sb.AppendLine($"NSF_APU_CAPTURE   = {(capture ? 1 : 0)}");
-        SongText.AppendColumns(sb, header, textAlign);
+        SongText.AppendColumns(sb, header);
         sb.AppendLine();
         sb.AppendLine(".segment \"CODE\"");
         sb.AppendLine(".export nsf_bankswitch_init");
@@ -110,6 +112,8 @@ public static class SongIncGenerator
         sb.AppendLine($"    .byte {string.Join(", ", bankswitchInit)}");
         sb.AppendLine();
         SongText.AppendStrings(sb, header);
+        sb.AppendLine();
+        SongText.AppendTrackTitles(sb, header, "TITLES");
         sb.AppendLine();
         sb.AppendLine(".segment \"NSFDATA\"");
         sb.AppendLine($"    .res {pad}, 0 ; load-address padding, see PadLength");

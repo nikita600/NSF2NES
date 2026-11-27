@@ -27,19 +27,13 @@
             <TextBlock Grid.Row="1" x:Name="NsfInfoText" Margin="0,8,0,0" Opacity="0.75" TextWrapping="Wrap"
                        FontFamily="Consolas,Menlo,monospace" />
 
-            <Grid Grid.Row="2" Margin="0,12,0,0" ColumnDefinitions="Auto,*,16,Auto,Auto" RowDefinitions="Auto,Auto,Auto">
+            <Grid Grid.Row="2" Margin="0,12,0,0" ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto">
                 <TextBlock Grid.Row="0" Grid.Column="0" Text="Title:" VerticalAlignment="Center" Margin="0,0,8,4" />
                 <TextBox Grid.Row="0" Grid.Column="1" x:Name="TitleBox" MaxLength="31" Margin="0,0,0,4" />
                 <TextBlock Grid.Row="1" Grid.Column="0" Text="Artist:" VerticalAlignment="Center" Margin="0,0,8,4" />
                 <TextBox Grid.Row="1" Grid.Column="1" x:Name="ArtistBox" MaxLength="31" Margin="0,0,0,4" />
                 <TextBlock Grid.Row="2" Grid.Column="0" Text="Copyright:" VerticalAlignment="Center" Margin="0,0,8,0" />
                 <TextBox Grid.Row="2" Grid.Column="1" x:Name="CopyrightBox" MaxLength="31" />
-                <TextBlock Grid.Row="0" Grid.Column="3" Text="Align:" VerticalAlignment="Center" Margin="0,0,8,4" />
-                <ComboBox Grid.Row="0" Grid.Column="4" x:Name="TextAlignBox" SelectedIndex="0" MinWidth="100" Margin="0,0,0,4">
-                    <ComboBoxItem Content="Left" />
-                    <ComboBoxItem Content="Center" />
-                    <ComboBoxItem Content="Right" />
-                </ComboBox>
             </Grid>
 
             <Grid Grid.Row="3" Margin="0,12,0,0" ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto">
@@ -117,14 +111,20 @@
                      ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Auto" />
         </Grid>
 
-        <!-- Right: mock of the player's boot screen as the ROM will show it -->
-        <StackPanel Grid.Column="2" VerticalAlignment="Center">
-            <TextBlock x:Name="ScreenLabel" Text="Player screen" FontWeight="SemiBold" Margin="0,0,0,4"
+        <!-- Right: mock of the player's boot screen as the ROM will show it, per-track titles -->
+        <Grid Grid.Column="2" RowDefinitions="Auto,Auto,Auto,*">
+            <TextBlock Grid.Row="0" x:Name="ScreenLabel" Text="Player screen" FontWeight="SemiBold" Margin="0,0,0,4"
                        HorizontalAlignment="Center" />
-            <Border BorderBrush="Gray" BorderThickness="1" Background="Black">
+            <Border Grid.Row="1" BorderBrush="Gray" BorderThickness="1" Background="Black">
                 <Image x:Name="ScreenImage" Stretch="Uniform" RenderOptions.BitmapInterpolationMode="None" />
             </Border>
-        </StackPanel>
+            <TextBlock Grid.Row="2" Text="Track titles" FontWeight="SemiBold" Margin="0,12,0,4" />
+            <Border Grid.Row="3" BorderBrush="Gray" BorderThickness="1">
+                <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel x:Name="TrackTitlesPanel" Spacing="2" Margin="4" />
+                </ScrollViewer>
+            </Border>
+        </Grid>
 
     </Grid>
 

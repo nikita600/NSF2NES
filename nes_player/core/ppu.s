@@ -13,7 +13,7 @@
 .import nsf_bankswitch_init
 .import screen_ctrl
 
-.export disable_rendering, wait_vblank, enable_rendering
+.export disable_rendering, wait_vblank, enable_rendering, show_rendering
 .export ppu_goto, print_string, ascii_to_tile
 .export upload_font, setup_palette, clear_nametable, upload_image
 .export set_ppu_ctrl
@@ -134,27 +134,14 @@ PPUCTRL_NMI_OFF = $08
 enable_rendering:
 ; screen_ctrl (scope.s, a dummy 0 on Mapper 69) adds the PPUCTRL bits of
 ; the currently selected screen; the oscilloscope screen also hides sprites.
+    jsr show_rendering
 .if IMAGE_TILE_COUNT = 0
-    lda #$0A
-    sta PPUMASK               ; rendering on - background only, no sprites (OAM
-                               ; is never initialized, so leaving sprites
-                               ; enabled draws garbage from power-on OAM state)
     lda #$80
     ora screen_ctrl
     jsr set_ppu_ctrl          ; NMI on - NSF_PLAY_ADDR now runs once per frame
                                ; via nmi_handler (main.s) - see its file
                                ; header comment.
 .else
-    lda screen_ctrl
-    beq :+
-    lda #$0A                  ; oscilloscope screen: background only
-    bne :++
-:   lda #$1A
-:   sta PPUMASK               ; rendering on - background AND sprites: the
-                               ; --image PNG's sprite layer (upload_image
-                               ; below) loaded real OAM data, so it's now safe
-                               ; to show sprites (nothing else in this player
-                               ; uses them).
     lda #$88
     ora screen_ctrl
     jsr set_ppu_ctrl          ; NMI on (bit 7, as above) + sprite pattern
@@ -163,6 +150,28 @@ enable_rendering:
                                ; entirely separate from the background
                                ; pattern table ($0000: font + bg image tiles).
 .endif
+    rts
+
+; The PPUMASK half of enable_rendering: rendering back on for the selected
+; screen, PPUCTRL (and so NMI) untouched. init_current_song (song.s) uses it
+; alone to show the screen again while NMI must stay off.
+show_rendering:
+.if IMAGE_TILE_COUNT = 0
+    lda #$0A                  ; background only, no sprites (OAM is never
+                               ; initialized, so leaving sprites enabled
+                               ; draws garbage from power-on OAM state)
+.else
+    lda screen_ctrl
+    beq :+
+    lda #$0A                  ; oscilloscope screen: background only
+    bne :++
+:   lda #$1A                  ; background AND sprites: the --image PNG's
+                               ; sprite layer (upload_image below) loaded real
+                               ; OAM data, so it's now safe to show sprites
+                               ; (nothing else in this player uses them).
+:
+.endif
+    sta PPUMASK
     rts
 
 ; Sets the PPU VRAM address (via PPUADDR) to A (high byte) : X (low byte),

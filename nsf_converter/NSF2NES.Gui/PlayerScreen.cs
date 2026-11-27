@@ -7,7 +7,8 @@ namespace NSF2NES.Gui;
 
 /// <summary>
 /// Software mock of the player's boot screen (before any button press):
-/// song info, STOP status, track counter, zeroed timer and the optional image.
+/// song info, STOP status (or the track title, with titles), track counter,
+/// zeroed timer and the optional image.
 /// Layout constants mirror nes_player/core/song.s and main.s (TRACK_COL);
 /// the font is read straight from nes_player/res/font.s so it never drifts.
 /// </summary>
@@ -18,7 +19,7 @@ internal sealed partial class PlayerScreen
 
     private const int Cols = 32;
     private const int Rows = 30;
-    private const int StatusRow = 24;
+    private const int StatusRow = 24; // track title instead, when there are titles
     private const int TrackRow = 26;
     private const int TimerRow = 28;
     private const int CenterCol = 16;
@@ -58,22 +59,31 @@ internal sealed partial class PlayerScreen
         return new PlayerScreen([.. tiles]);
     }
 
-    public Png2Chr.Image Render(NsfHeader? header, TextAlign textAlign, Png2Chr.Image? image)
+    /// <param name="track">1-based track to show; null = the NSF's starting track.</param>
+    public Png2Chr.Image Render(NsfHeader? header, Png2Chr.Image? image, int? track = null)
     {
         var nt = new byte[Cols * Rows];
 
-        PrintSongText(nt, 1, header?.SongName ?? "SONG TITLE", textAlign);
-        PrintSongText(nt, 3, header?.Artist ?? "ARTIST", textAlign);
-        PrintSongText(nt, 5, header?.Copyright ?? "COPYRIGHT", textAlign);
-
-        Print(nt, StatusRow, CenterCol - 5 / 2, "STOP ");
+        PrintSongText(nt, 1, header?.SongName ?? "SONG TITLE");
+        PrintSongText(nt, 3, header?.Artist ?? "ARTIST");
+        PrintSongText(nt, 5, header?.Copyright ?? "COPYRIGHT");
 
         int total = header?.TotalSongs ?? 1;
-        int current = header?.StartingSong ?? 1;
+        int current = track ?? header?.StartingSong ?? 1;
+        bool titles = header is not null && SongText.HasTrackTitles(header);
+        if (titles)
+        {
+            PrintSongText(nt, StatusRow, SongText.TrackTitle(header!, current));
+        }
+        else
+        {
+            Print(nt, StatusRow, CenterCol - 5 / 2, "STOP ");
+        }
+
         int digits = total >= 100 ? 3 : 2;
         int trackWidth = 6 + digits + 1 + digits;
         Print(nt, TrackRow, CenterCol - trackWidth / 2, $"TRACK {Decimal(current)}/{Decimal(total)}");
-        Print(nt, TimerRow, CenterCol - 10 / 2, "TIME 00:00");
+        Print(nt, TimerRow, CenterCol - 10 / 2, titles ? "STOP 00:00" : "TIME 00:00");
 
         var screen = new Png2Chr.Image(Width, Height);
         for (int ty = 0; ty < Rows; ty++)
@@ -95,8 +105,8 @@ internal sealed partial class PlayerScreen
     // decimal.s print_decimal: zero-padded to 2 digits below 100.
     private static string Decimal(int value) => value < 100 ? value.ToString("00") : value.ToString();
 
-    private static void PrintSongText(byte[] nt, int row, string text, TextAlign align) =>
-        Print(nt, row, SongText.Column(text, align), text);
+    private static void PrintSongText(byte[] nt, int row, string text) =>
+        Print(nt, row, SongText.Column(text), text);
 
     // Same bytes SongIncGenerator emits, same folding as ppu.s ascii_to_tile.
     // Writes run on through the nametable like PPUDATA auto-increment does.

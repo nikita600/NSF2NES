@@ -55,6 +55,8 @@
 .exportzp NSF_STARTING_SONG, NSF_TOTAL_SONGS
 .exportzp NSF69_BANK9, NSF69_BANKA, NSF69_BANKB ; mapper69_s5b.s
 .export song_name_str, artist_str, copyright_str
+.exportzp NSF_TRACK_TITLES
+.export track_title_lo, track_title_hi
 .exportzp SONG_NAME_COL, ARTIST_COL, COPYRIGHT_COL
 
 ; No APU capture on this target yet, and songs here may use all of $0200-$07FF.

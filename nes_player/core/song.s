@@ -3,35 +3,31 @@
 
 .include "ppu_regs.inc"
 
-; Layout: 1-tile margin from every screen edge (32x30 tiles). Song/artist/
-; copyright at the top (rows 1/3/5; columns from song.inc, see
-; NSF2NES.Core/SongText.cs for the alignment); TRACK/TIME bottom-center (rows
-; 26/28, their own *_COL below) - see core/ppu.s (IMAGE_ROW/IMAGE_COL, rows
-; 7-22) for the --image PNG this leaves the whole vertical middle of the
-; screen free for.
-TRACK_ROW = 26
+; Layout (32x30 tiles), every line centered: song/artist/copyright at the
+; top (rows 1/3/5; columns from song.inc, see NSF2NES.Core/SongText.cs), the
+; rest at the bottom (rows 24/26/28) - see core/ppu.s (IMAGE_ROW/IMAGE_COL, rows 7-22)
+; for the --image PNG this leaves the whole vertical middle of the screen
+; free for. Row 24 holds the STOP/PLAY status, or, when the ROM has track
+; titles (NSF_TRACK_TITLES), the track title - the status then replaces the
+; "TIME " label on row 28 ("PLAY mm:ss").
+STATUS_ROW = 24          ; right under the image, one blank row between
+TITLE_ROW = STATUS_ROW
+TRACK_ROW = STATUS_ROW + 2
 TIMER_ROW = TRACK_ROW + 2 ; leaves one blank row, same spacing as the
                           ; song/artist/copyright block above (rows 1/3/5)
 
 SCREEN_CENTER_COL = 16   ; 32 tiles / 2
 
-TIME_TEXT_WIDTH = 10 ; "TIME " + "mm" + ":" + "ss" - always exactly this
-                      ; width, same zero-padding guarantee print_decimal
-                      ; (decimal.s) gives TRACK_COL (main.s) its exactness,
-                      ; as long as a track doesn't play for 100+ minutes
-                      ; straight
-TIME_COL = SCREEN_CENTER_COL - (TIME_TEXT_WIDTH / 2)
-
-; STATUS row: sits right under the --image PNG (rows 7-22, see IMAGE_ROW in
-; ppu.s) with the same one-blank-row spacing this file already uses above
-; TRACK_ROW/TIMER_ROW. STATUS_TEXT_WIDTH is the fixed width of every status
-; label (see status_*_label below) - padded to that width with trailing
-; spaces so redrawing "STOP " after "PLAY " (or vice versa) fully overwrites
-; it instead of leaving stray tiles, the same fixed-width-overwrite trick
-; TRACK_COL/TIME_COL's callers rely on.
-STATUS_ROW = 24
+; STATUS_TEXT_WIDTH is the fixed width of every status label (status_*_label
+; below) and of timer_label, padded with a trailing space so redrawing one
+; over another leaves no stray tiles. The timer line (label + "mm:ss") is
+; always exactly TIME_TEXT_WIDTH wide - same zero-padding guarantee
+; print_decimal (decimal.s) gives TRACK_COL (main.s) its exactness, as long
+; as a track doesn't play for 100+ minutes straight.
 STATUS_TEXT_WIDTH = 5
 STATUS_COL = SCREEN_CENTER_COL - (STATUS_TEXT_WIDTH / 2)
+TIME_TEXT_WIDTH = STATUS_TEXT_WIDTH + 5 ; + "mm" + ":" + "ss"
+TIME_COL = SCREEN_CENTER_COL - (TIME_TEXT_WIDTH / 2)
 
 ; Plain .import for these - see input.s's own comment for why (general RAM
 ; on Mapper 69, unchanged zero page on Mapper 31).
@@ -43,11 +39,15 @@ STATUS_COL = SCREEN_CENTER_COL - (STATUS_TEXT_WIDTH / 2)
 .importzp NSF_STARTING_SONG, NSF_TOTAL_SONGS
 .importzp PPUCTRL_NMI_OFF
 .import screen_ctrl
+.importzp NSF_TRACK_TITLES
+.import track_title_lo, track_title_hi
+.import map_titles, unmap_titles ; mapper HAL
 .importzp TRACK_COL ; computed in main.s - see its own comment for why
 .importzp PLAYER_STOPPED, PLAYER_PLAYING
 .import song_name_str, artist_str, copyright_str
 .importzp SONG_NAME_COL, ARTIST_COL, COPYRIGHT_COL
 .import ppu_goto, print_string, ascii_to_tile, enable_rendering, wait_vblank
+.import show_rendering
 .import set_ppu_ctrl
 .import print_decimal
 .import call_nsf_init
@@ -108,6 +108,8 @@ status_stop_label: .byte "STOP ", 0
     sta current_song
     lda #PLAYER_STOPPED
     sta player_state
+    jsr draw_track_title
+    jsr draw_timer_label
     jsr draw_track_number
     jsr draw_timer
     jmp draw_status
@@ -188,6 +190,24 @@ status_stop_label: .byte "STOP ", 0
 ; writes, together still far short of a frame, so there's no need to
 ; re-sync between them.
 .proc init_current_song
+    ; The track title is drawn BEFORE Init, unlike the redraws below: its
+    ; table may sit in a bank reached through a register the song owns
+    ; (map_titles, mapper HAL), and only right before call_nsf_init is it
+    ; safe to borrow - call_nsf_init resets every bank register first thing.
+    ; Same vblank sync as below; rendering is restored right after (NMI
+    ; stays off), so the screen isn't left blank for Init's running time.
+    ; set_ppu_ctrl goes first because the PPUADDR writes reset the
+    ; nametable-select bits screen_ctrl relies on.
+    lda #NSF_TRACK_TITLES
+    beq no_title
+    jsr wait_vblank
+    jsr draw_track_title
+    lda #PPUCTRL_NMI_OFF
+    ora screen_ctrl
+    jsr set_ppu_ctrl
+    jsr show_rendering
+no_title:
+
     lda current_song
     sec
     sbc #1
@@ -238,21 +258,72 @@ status_stop_label: .byte "STOP ", 0
     rts
 .endproc
 
-; Draws the "TIME mm:ss" elapsed-on-this-track counter (TIMER_ROW above).
-; Called both right after a track switch (init_current_song, already past
-; its own wait_vblank) and once a second from main_loop (main.s) - callers
-; are responsible for their own vblank sync, same convention as
-; draw_track_number.
-.proc draw_timer
+; Clears TITLE_ROW and prints current_song's title. song.inc's
+; track_title_lo/hi tables point at one entry per track: start column, then
+; zero-terminated text. The tables may live outside the driver bank, so
+; map_titles/unmap_titles (mapper HAL) bring them into view around the read.
+; No-op when the ROM has no titles. Rendering must be off or in vblank, same
+; as draw_track_number; ~2000 cycles for a 31-char title, inside a vblank.
+.proc draw_track_title
+    lda #NSF_TRACK_TITLES
+    beq done
+    jsr map_titles
+
+    lda #TITLE_ROW
+    ldx #0
+    jsr ppu_goto
+    lda #0                    ; blank tile (ascii_to_tile of ' ')
+    ldx #32
+clear:
+    sta PPUDATA
+    dex
+    bne clear
+
+    ldx current_song          ; 1-based
+    lda track_title_lo-1,x
+    sta str_ptr_lo
+    lda track_title_hi-1,x
+    sta str_ptr_hi
+    ldy #0
+    lda (str_ptr_lo),y        ; start column
+    tax
+    inc str_ptr_lo
+    bne :+
+    inc str_ptr_hi
+:   lda #TITLE_ROW
+    jsr ppu_goto
+    jsr print_string
+    jmp unmap_titles
+done:
+    rts
+.endproc
+
+; Static "TIME " label in front of the timer, drawn once at boot - only
+; without track titles; with them draw_status puts STOP/PLAY there instead.
+.proc draw_timer_label
+    lda #NSF_TRACK_TITLES
+    bne done
     lda #TIMER_ROW
     ldx #TIME_COL
     jsr ppu_goto
-
     lda #<timer_label
     sta str_ptr_lo
     lda #>timer_label
     sta str_ptr_hi
-    jsr print_string
+    jmp print_string
+done:
+    rts
+.endproc
+
+; Draws the elapsed-on-this-track "mm:ss" right after the timer row's label
+; (TIMER_ROW above). Called both right after a track switch
+; (init_current_song, already past its own wait_vblank) and once a second
+; from main_loop (main.s) - callers are responsible for their own vblank
+; sync, same convention as draw_track_number.
+.proc draw_timer
+    lda #TIMER_ROW
+    ldx #(TIME_COL + STATUS_TEXT_WIDTH)
+    jsr ppu_goto
 
     lda timer_minutes
     jsr print_decimal
@@ -267,8 +338,8 @@ status_stop_label: .byte "STOP ", 0
     rts
 .endproc
 
-; Draws the STOP/PLAY status label (STATUS_ROW above) for the current
-; player_state. Called both from init_current_song above (already past its
+; Draws the STOP/PLAY status label for the current player_state: on its own
+; row (STATUS_ROW), or in place of the "TIME " label with track titles. Called both from init_current_song above (already past its
 ; own wait_vblank) and from main_loop's check_status branch (main.s) when
 ; Start stops a playing track - callers are responsible for their own
 ; vblank sync, same convention as draw_track_number/draw_timer.
@@ -276,8 +347,15 @@ status_stop_label: .byte "STOP ", 0
 ; precisely so switching between them here fully overwrites the previous
 ; label with no leftover tiles.
 .proc draw_status
+    lda #NSF_TRACK_TITLES
+    beq own_row
+    lda #TIMER_ROW
+    ldx #TIME_COL
+    bne goto                  ; always taken (TIME_COL > 0)
+own_row:
     lda #STATUS_ROW
     ldx #STATUS_COL
+goto:
     jsr ppu_goto
 
     lda player_state

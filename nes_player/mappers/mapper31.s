@@ -21,8 +21,9 @@
 ; see NSF2NES.Core/SongIncGenerator.cs. This is safe for NSFs that never read
 ; meaningful data from $F000-$FFFF; see core/song.inc.
 
-.export mapper31_init
+.export mapper31_init, map_titles, unmap_titles
 .import nsf_bankswitch_init
+.importzp NSF_TITLES_BANK
 
 .segment "CODE"
 
@@ -36,5 +37,21 @@ loop:
     inx
     cpx #8
     bne loop
+    rts
+.endproc
+
+; Track title table (song.inc TITLES segment, its own bank at $E000) for
+; song.s's draw_track_title: borrows register 6 like upload_image (ppu.s)
+; does. Only called at boot or right before call_nsf_init, which resets
+; register 6 anyway; unmap_titles restores it regardless.
+.proc map_titles
+    lda #NSF_TITLES_BANK
+    sta $5FFE
+    rts
+.endproc
+
+.proc unmap_titles
+    lda nsf_bankswitch_init+6
+    sta $5FFE
     rts
 .endproc

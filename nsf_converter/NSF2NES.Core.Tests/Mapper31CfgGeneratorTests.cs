@@ -114,6 +114,28 @@ public class Mapper31CfgGeneratorTests
     }
 
     [Fact]
+    public void Compute_WithTitlesReservesABankBeforeTheImageBanks()
+    {
+        // 10 data banks + driver + 2 image + titles = 14 -> 16.
+        var layout = Mapper31CfgGenerator.BankLayout.Compute(pad: 0, nsfDataLength: 40000, hasImage: true, hasTitles: true);
+
+        Assert.Equal(16, layout.TotalBanks);
+        Assert.Equal(12, layout.TitlesBankIndex);
+    }
+
+    [Fact]
+    public void Generate_WithTitlesLaysOutTitlesBankBeforeImageBanks()
+    {
+        string cfg = Mapper31CfgGenerator.Generate(pad: 0, nsfDataLength: 40000, hasImage: true, hasTitles: true);
+
+        Assert.Contains("PRG:    start = $8000, size = $C000", cfg);
+        int titles = cfg.IndexOf("TITLESBANK: start = $E000, size = $1000", StringComparison.Ordinal);
+        int spr = cfg.IndexOf("IMAGESPRBANK: start = $E000", StringComparison.Ordinal);
+        Assert.True(titles >= 0 && titles < spr);
+        Assert.Contains("TITLES:   load = TITLESBANK, start = $E000", cfg);
+    }
+
+    [Fact]
     public void Generate_WithImageLaysOutSpriteBankBeforeBackgroundBank()
     {
         // Memory areas are written in declaration order, so this order is what

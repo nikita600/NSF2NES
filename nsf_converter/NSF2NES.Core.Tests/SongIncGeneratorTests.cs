@@ -27,6 +27,43 @@ public class SongIncGeneratorTests
     }
 
     [Fact]
+    public void Generate_WithoutTrackTitlesEmitsEmptyTables()
+    {
+        NsfHeader header = BuildHeader(bankswitchInit: new byte[8]);
+
+        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100, hasImage: true);
+
+        Assert.Contains("NSF_TRACK_TITLES = 0", result);
+        Assert.Contains("track_title_lo:", result);
+        Assert.DoesNotContain(".segment \"TITLES\"", result);
+    }
+
+    [Fact]
+    public void Generate_WithTrackTitlesPutsThemInTheirOwnBank()
+    {
+        NsfHeader header = SongTextTests.Header(2, "", "AB");
+
+        // 100 bytes -> 8 banks: driver 7, image 6 and 5, titles 4.
+        string result = SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100, hasImage: true);
+
+        Assert.Contains("NSF_TITLES_BANK   = 4", result);
+        Assert.Contains("NSF_TRACK_TITLES = 1", result);
+        Assert.Contains(".segment \"TITLES\"", result);
+        Assert.Contains(".byte <track_title_none, <track_title_2", result);
+        Assert.Contains($"track_title_2:{Environment.NewLine}    .byte 15, 65, 66, 0", result);
+    }
+
+    [Fact]
+    public void Generate_RejectsTrackTitlesLargerThanTheirBank()
+    {
+        string[] titles = [.. Enumerable.Repeat(new string('X', SongText.MaxLength), 255)];
+        NsfHeader header = SongTextTests.Header(255, titles);
+
+        Assert.Throws<NotSupportedException>(() =>
+            SongIncGenerator.Generate(header, @"C:\songs\test.nsf", nsfDataLength: 100, hasImage: true));
+    }
+
+    [Fact]
     public void Generate_UsesHeaderTableForRegisters0To6WhenBankswitched()
     {
         byte[] table = [1, 0, 0, 0, 0, 0, 0, 2];

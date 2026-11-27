@@ -7,15 +7,16 @@ if (cliArgs.Length > 0 && cliArgs[0] == "convert")
     cliArgs = cliArgs[1..];
 }
 
-// Image flags (--image, --cover, --image-gray, --image-tint, --image-dither, --image-dither-strength;
-// see NSF2NES.Core/ImageIncGenerator.cs). Pulled out before the rest of argument
+// Option flags (--image, --cover, --image-gray, --image-tint, --image-dither, --image-dither-strength,
+// see NSF2NES.Core/ImageIncGenerator.cs; --track-titles). Pulled out before the rest of argument
 // parsing below so they can appear anywhere and don't interfere with the
 // single/-o/batch/drop forms.
 var remainingArgs = new List<string>(cliArgs);
-string? imagePath, coverArg, ditherArg, strengthArg, tintArg;
+string? imagePath, coverArg, ditherArg, strengthArg, tintArg, titlesArg;
 try
 {
     imagePath = TakeFlagValue(remainingArgs, "--image");
+    titlesArg = TakeFlagValue(remainingArgs, "--track-titles");
     coverArg = TakeFlagValue(remainingArgs, "--cover");
     ditherArg = TakeFlagValue(remainingArgs, "--image-dither");
     strengthArg = TakeFlagValue(remainingArgs, "--image-dither-strength");
@@ -66,7 +67,23 @@ if (strengthArg is not null
 var imageSettings = new ImageSettings(imageGray, dither, ditherStrength, tintHues);
 cliArgs = remainingArgs.ToArray();
 
-int exitCode = Run(cliArgs, imagePath, imageSettings, cover);
+// One title per line, line N = track N; blank lines leave a track untitled.
+string[] trackTitles = [];
+if (titlesArg is not null)
+{
+    try
+    {
+        trackTitles = File.ReadAllLines(titlesArg);
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+        Console.Error.WriteLine($"Failed to read --track-titles '{titlesArg}': {ex.Message}");
+        return 1;
+    }
+}
+
+var options = new BuildOptions(imagePath, imageSettings, cover, trackTitles);
+int exitCode = Run(cliArgs, options);
 
 // Dropping a file/folder onto the exe launches it attached to a real
 // console that closes the instant Main returns, so output/errors flash by
@@ -89,7 +106,7 @@ if (!Console.IsInputRedirected && !Console.IsOutputRedirected)
 
 return exitCode;
 
-static int Run(string[] cliArgs, string? imagePath, ImageSettings imageSettings, DefaultCover cover)
+static int Run(string[] cliArgs, BuildOptions options)
 {
     if (cliArgs.Length == 0)
     {
@@ -117,14 +134,14 @@ static int Run(string[] cliArgs, string? imagePath, ImageSettings imageSettings,
             return 1;
         }
 
-        return ConvertOne(cliArgs[0], cliArgs[2], repoRoot, imagePath, imageSettings, cover) ? 0 : 1;
+        return ConvertOne(cliArgs[0], cliArgs[2], repoRoot, options) ? 0 : 1;
     }
 
     // Batch mode: <input folder> <output folder> - every .nsf in the input
     // folder becomes a same-named .nes in the output folder.
     if (cliArgs.Length == 2 && Directory.Exists(cliArgs[0]))
     {
-        return RunBatch(cliArgs[0], cliArgs[1], repoRoot, imagePath, imageSettings, cover) ? 0 : 1;
+        return RunBatch(cliArgs[0], cliArgs[1], repoRoot, options) ? 0 : 1;
     }
 
     // One or more dropped/passed .nsf files: convert each next to itself.
@@ -140,13 +157,13 @@ static int Run(string[] cliArgs, string? imagePath, ImageSettings imageSettings,
         }
 
         string outputPath = Path.ChangeExtension(inputPath, ".nes");
-        allOk &= ConvertOne(inputPath, outputPath, repoRoot, imagePath, imageSettings, cover);
+        allOk &= ConvertOne(inputPath, outputPath, repoRoot, options);
     }
 
     return allOk ? 0 : 1;
 }
 
-static bool RunBatch(string inputDir, string outputDir, string repoRoot, string? imagePath, ImageSettings imageSettings, DefaultCover cover)
+static bool RunBatch(string inputDir, string outputDir, string repoRoot, BuildOptions options)
 {
     string[] files = Directory.GetFiles(inputDir, "*.nsf", SearchOption.TopDirectoryOnly);
     if (files.Length == 0)
@@ -162,7 +179,7 @@ static bool RunBatch(string inputDir, string outputDir, string repoRoot, string?
     foreach (string inputPath in files)
     {
         string outputPath = Path.Combine(outputDir, Path.GetFileNameWithoutExtension(inputPath) + ".nes");
-        if (!ConvertOne(inputPath, outputPath, repoRoot, imagePath, imageSettings, cover))
+        if (!ConvertOne(inputPath, outputPath, repoRoot, options))
         {
             failed++;
         }
@@ -172,7 +189,7 @@ static bool RunBatch(string inputDir, string outputDir, string repoRoot, string?
     return failed == 0;
 }
 
-static bool ConvertOne(string inputPath, string outputPath, string repoRoot, string? imagePath, ImageSettings imageSettings, DefaultCover cover)
+static bool ConvertOne(string inputPath, string outputPath, string repoRoot, BuildOptions options)
 {
     byte[] data;
     try
@@ -188,7 +205,7 @@ static bool ConvertOne(string inputPath, string outputPath, string repoRoot, str
     NsfHeader header;
     try
     {
-        header = NsfHeader.Parse(data);
+        header = NsfHeader.Parse(data) with { TrackTitles = options.TrackTitles };
     }
     catch (InvalidDataException ex)
     {
@@ -213,17 +230,24 @@ static bool ConvertOne(string inputPath, string outputPath, string repoRoot, str
     Console.WriteLine($"Songs:     {header.TotalSongs} (starting at {header.StartingSong})");
     Console.WriteLine($"Chips:     {header.ExpansionChips}");
     Console.WriteLine($"Mapper:    {(int)mapper} ({mapper})");
+    if (options.TrackTitles.Count > header.TotalSongs)
+    {
+        Console.Error.WriteLine(
+            $"--track-titles has {options.TrackTitles.Count} lines but the NSF has {header.TotalSongs} tracks; extra lines are ignored.");
+    }
 
     try
     {
         switch (mapper)
         {
             case TargetMapper.Mapper31Nsf:
-                var capture = Mapper31RomBuilder.Build(repoRoot, header, Path.GetFullPath(inputPath), outputPath, imagePath, imageSettings, defaultCover: cover);
+                var capture = Mapper31RomBuilder.Build(
+                    repoRoot, header, Path.GetFullPath(inputPath), outputPath, options.ImagePath, options.ImageSettings,
+                    defaultCover: options.Cover);
                 Console.WriteLine(capture.Summary);
                 break;
             case TargetMapper.Mapper69Sunsoft5B:
-                if (imagePath is not null)
+                if (options.ImagePath is not null)
                 {
                     Console.Error.WriteLine(
                         "--image is not supported on the Mapper 69 (Sunsoft 5B) target yet; ignoring.");
@@ -262,6 +286,7 @@ static void PrintUsage()
     Console.Error.WriteLine("  --image-dither <mode>  none | fs (Floyd-Steinberg) | ordered (default: ordered with");
     Console.Error.WriteLine("                         --image-gray/--image-tint, none otherwise)");
     Console.Error.WriteLine("  --image-dither-strength <f>  Dither strength in (0, 1] (default 1.0)");
+    Console.Error.WriteLine("  --track-titles <file>  Text file with one track title per line (line N = track N)");
 }
 
 // Removes "<flag> <value>" from args and returns the value, or null if the flag is absent.
@@ -282,3 +307,5 @@ static string? TakeFlagValue(List<string> args, string flag)
     args.RemoveRange(i, 2);
     return value;
 }
+
+record BuildOptions(string? ImagePath, ImageSettings ImageSettings, DefaultCover Cover, IReadOnlyList<string> TrackTitles);

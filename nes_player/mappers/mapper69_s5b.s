@@ -24,7 +24,7 @@
 ; with the PRG banking above with no conflict. The ripped NSF driver code
 ; writes there directly; nothing in this file needs to touch them.
 
-.export mapper69_init
+.export mapper69_init, map_titles, unmap_titles
 .importzp NSF69_BANK9, NSF69_BANKA, NSF69_BANKB ; mapper69_song.inc, exported
                                                   ; via mapper69_main.s - see there
 
@@ -89,3 +89,8 @@ FME7_PARAMETER = $A000
     sta FME7_PARAMETER
     rts
 .endproc
+
+; Track titles sit in the fixed driver bank on this target: nothing to map.
+map_titles:
+unmap_titles:
+    rts

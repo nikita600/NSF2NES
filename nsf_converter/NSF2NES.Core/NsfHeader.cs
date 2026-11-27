@@ -35,6 +35,13 @@ public sealed record NsfHeader
 
     public required ExpansionChips ExpansionChips { get; init; }
 
+    /// <summary>
+    /// Per-track titles shown on the player screen; index 0 is track 1.
+    /// Not part of the NSF header - supplied by the user. Missing or empty
+    /// entries show no title.
+    /// </summary>
+    public IReadOnlyList<string> TrackTitles { get; init; } = [];
+
     /// <summary>True if any of the eight bankswitch init values is non-zero.</summary>
     public bool UsesBankswitching => Array.Exists(BankswitchInit, b => b != 0);
 

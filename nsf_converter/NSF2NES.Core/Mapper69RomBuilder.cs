@@ -9,12 +9,12 @@ namespace NSF2NES.Core;
 public static class Mapper69RomBuilder
 {
     public static void Build(
-        string repoRoot, NsfHeader header, string nsfAbsolutePath, string outputPath, TextAlign textAlign = TextAlign.Left)
+        string repoRoot, NsfHeader header, string nsfAbsolutePath, string outputPath)
     {
         string nesPlayerDir = Path.Combine(repoRoot, "nes_player");
         long nsfDataLength = new FileInfo(nsfAbsolutePath).Length - NsfHeader.HeaderSize;
 
-        string songInc = Mapper69SongIncGenerator.Generate(header, nsfAbsolutePath, nsfDataLength, textAlign);
+        string songInc = Mapper69SongIncGenerator.Generate(header, nsfAbsolutePath, nsfDataLength);
         File.WriteAllText(Path.Combine(nesPlayerDir, "mappers", "mapper69_song.inc"), songInc);
 
         int pad = SongIncGenerator.PadLength(header.LoadAddress);

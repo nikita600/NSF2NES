@@ -104,6 +104,8 @@
 ; immediate.
 .exportzp NSF_STARTING_SONG, NSF_TOTAL_SONGS, NSF_IMAGE_BANK, NSF_IMAGE_SPR_BANK
 .export song_name_str, artist_str, copyright_str
+.exportzp NSF_TRACK_TITLES, NSF_TITLES_BANK
+.export track_title_lo, track_title_hi
 .exportzp SONG_NAME_COL, ARTIST_COL, COPYRIGHT_COL
 
 ; Player state machine: STOPPED holds from boot until the first Left/Right/

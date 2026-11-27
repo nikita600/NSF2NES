@@ -15,13 +15,11 @@ public static class Mapper31RomBuilder
     /// Null uses <paramref name="defaultCover"/>.
     /// </param>
     /// <param name="imageSettings">How the image is converted; null = color, no dither. Ignored for the default cover.</param>
-    /// <param name="textAlign">Alignment of the song name/artist/copyright lines (see <see cref="SongText"/>).</param>
     /// <param name="defaultCover">Artwork used when <paramref name="imagePath"/> is null.</param>
     /// <returns>The APU capture plan used for this ROM (see <see cref="ApuCapturePlan.Summary"/>).</returns>
     public static ApuCapturePlan Build(
         string repoRoot, NsfHeader header, string nsfAbsolutePath, string outputPath, string? imagePath = null,
-        ImageSettings? imageSettings = null, TextAlign textAlign = TextAlign.Left,
-        DefaultCover defaultCover = DefaultCover.Nes)
+        ImageSettings? imageSettings = null, DefaultCover defaultCover = DefaultCover.Nes)
     {
         string nesPlayerDir = Path.Combine(repoRoot, "nes_player");
         long nsfDataLength = new FileInfo(nsfAbsolutePath).Length - NsfHeader.HeaderSize;
@@ -37,11 +35,11 @@ public static class Mapper31RomBuilder
         File.WriteAllBytes(dataPath, capture.Data);
 
         string songInc = SongIncGenerator.Generate(
-            header, nsfAbsolutePath, nsfDataLength, hasImage, textAlign, (capture, dataPath));
+            header, nsfAbsolutePath, nsfDataLength, hasImage, (capture, dataPath));
         File.WriteAllText(Path.Combine(nesPlayerDir, "core", "song.inc"), songInc);
 
         int pad = SongIncGenerator.PadLength(header.LoadAddress);
-        string cfg = Mapper31CfgGenerator.Generate(pad, nsfDataLength, hasImage, capture);
+        string cfg = Mapper31CfgGenerator.Generate(pad, nsfDataLength, hasImage, capture, SongText.HasTrackTitles(header));
         File.WriteAllText(Path.Combine(nesPlayerDir, "mappers", "mapper31.cfg"), cfg);
 
         ImageIncGenerator.Sources image = ImageIncGenerator.Generate(imagePath, imageSettings);

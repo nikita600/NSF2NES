@@ -1,7 +1,7 @@
 # NSF2NES
 
 Converts NSF music files into self-booting NES ROMs with a simple on-screen player
-(title/artist/copyright, track number, timer, play/stop).
+(title/artist/copyright, per-track titles, track number, timer, play/stop).
 
 The C# converter parses the NSF, picks a target mapper, generates `ca65` sources and
 a linker config, and builds the `.nes` with `cc65`. The player itself is 6502 assembly
@@ -19,12 +19,13 @@ nsf2nes "song.nsf" --image logo.png --image-gray   # grayscale artwork, keeps mo
 nsf2nes "song.nsf" --image logo.png --image-tint 1 # same detail in a ramp of the dominant hue (2-3: more hues)
 nsf2nes "song.nsf" --image logo.png --image-dither fs --image-dither-strength 0.8
                                        # dither: none | fs | ordered (default ordered with --image-gray)
+nsf2nes "song.nsf" --track-titles titles.txt  # text file, line N = title of track N
 ```
 
 From source: `dotnet run --project nsf_converter/NSF2NES.Cli -- <args>`.
 
 GUI: `dotnet run --project nsf_converter/NSF2NES.Gui` — one NSF at a time, with live image
-and player-screen previews, editable title/artist/copyright and their alignment.
+and player-screen previews, editable title/artist/copyright and per-track titles.
 
 Controls: Left/Right — previous/next track, Start — play/stop, Select — oscilloscope
 screen (Mapper 31 only).
@@ -62,7 +63,7 @@ gitignored. Design details live in code comments.
 - Mapper 31: a song that rewrites bank register 7 during Play won't work (the player lives there).
 - Mapper 69: NSFs with Init/Play in `$E000-$FFFF` are rejected.
 - Expansion-chip ROMs on real hardware need a cart with that chip (EverDrive, PowerPak).
-- NSFe metadata (per-track titles, playlists) is ignored.
+- Track titles: up to 31 ASCII characters each, 4KB in total; NSFe metadata (titles, playlists) is not imported.
 - The oscilloscope draws stylized waveforms from APU register writes, which the converter
   captures by patching the NSF's code. Envelope volume decay, length counters and DMC
   sample content are not tracked. If the code can't be patched safely, Select does nothing.

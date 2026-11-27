@@ -27,6 +27,8 @@ public partial class MainWindow : Window
     private int _imageVersion;
     private string? _autoOutputPath;
     private bool _isConverting;
+    private readonly List<TextBox> _trackTitleBoxes = [];
+    private int? _previewTrack; // track whose title box last had focus; null = starting track
 
     public MainWindow()
     {
@@ -52,7 +54,6 @@ public partial class MainWindow : Window
         TitleBox.TextChanged += (_, _) => UpdatePlayerScreen();
         ArtistBox.TextChanged += (_, _) => UpdatePlayerScreen();
         CopyrightBox.TextChanged += (_, _) => UpdatePlayerScreen();
-        TextAlignBox.SelectionChanged += (_, _) => UpdatePlayerScreen();
         ImagePathBox.TextChanged += (_, _) => ScheduleImageRender();
         DefaultCoverBox.SelectionChanged += (_, _) => ScheduleImageRender();
         ImageModeBox.SelectionChanged += (_, _) => ScheduleImageRender();
@@ -117,8 +118,6 @@ public partial class MainWindow : Window
         DitherStrength: Math.Round(ImageStrengthSlider.Value, 2),
         TintHues: Math.Max(0, ModeTag()));
 
-    private TextAlign ReadTextAlign() => (TextAlign)Math.Max(0, TextAlignBox.SelectedIndex);
-
     // Item order matches the DefaultCover enum.
     private DefaultCover ReadDefaultCover() => (DefaultCover)Math.Max(0, DefaultCoverBox.SelectedIndex);
 
@@ -128,7 +127,10 @@ public partial class MainWindow : Window
         SongName = TitleBox.Text ?? "",
         Artist = ArtistBox.Text ?? "",
         Copyright = CopyrightBox.Text ?? "",
+        TrackTitles = ReadTrackTitles(),
     };
+
+    private string[] ReadTrackTitles() => [.. _trackTitleBoxes.Select(box => box.Text ?? "")];
 
     private static string? NonEmpty(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
 
@@ -261,8 +263,43 @@ public partial class MainWindow : Window
         ArtistBox.Text = _header?.Artist ?? "";
         CopyrightBox.Text = _header?.Copyright ?? "";
         TitleBox.IsEnabled = ArtistBox.IsEnabled = CopyrightBox.IsEnabled = _header is not null;
+        RebuildTrackTitles();
 
         UpdatePlayerScreen();
+    }
+
+    // One numbered box per track, empty for a new NSF. Focusing a box previews that track.
+    private void RebuildTrackTitles()
+    {
+        TrackTitlesPanel.Children.Clear();
+        _trackTitleBoxes.Clear();
+        _previewTrack = null;
+
+        int total = _header?.TotalSongs ?? 0;
+        string format = total >= 100 ? "000" : "00";
+        for (int track = 1; track <= total; track++)
+        {
+            int current = track;
+            var box = new TextBox { MaxLength = SongText.MaxLength };
+            box.TextChanged += (_, _) => UpdatePlayerScreen();
+            box.GotFocus += (_, _) =>
+            {
+                _previewTrack = current;
+                UpdatePlayerScreen();
+            };
+            _trackTitleBoxes.Add(box);
+
+            var row = new DockPanel();
+            var label = new TextBlock
+            {
+                Text = track.ToString(format), Width = 32, VerticalAlignment = VerticalAlignment.Center,
+                FontFamily = new FontFamily("Consolas,Menlo,monospace"),
+            };
+            DockPanel.SetDock(label, Dock.Left);
+            row.Children.Add(label);
+            row.Children.Add(box);
+            TrackTitlesPanel.Children.Add(row);
+        }
     }
 
     // ---------------------------------------------------------------- image
@@ -384,7 +421,7 @@ public partial class MainWindow : Window
             ? "Player screen"
             : "Player screen (image not supported on mapper 69)";
 
-        ScreenImage.Source = ToBitmap(_playerScreen.Render(EditedHeader(), ReadTextAlign(), image));
+        ScreenImage.Source = ToBitmap(_playerScreen.Render(EditedHeader(), image, _previewTrack));
     }
 
     // ---------------------------------------------------------------- convert
@@ -416,7 +453,8 @@ public partial class MainWindow : Window
 
         string? imagePath = NonEmpty(ImagePathBox.Text);
         ImageSettings imageSettings = ReadImageSettings();
-        SongInfo songInfo = new(TitleBox.Text ?? "", ArtistBox.Text ?? "", CopyrightBox.Text ?? "", ReadTextAlign(), ReadDefaultCover());
+        SongInfo songInfo = new(
+            TitleBox.Text ?? "", ArtistBox.Text ?? "", CopyrightBox.Text ?? "", ReadTrackTitles(), ReadDefaultCover());
         string repoRoot = _repoRoot;
 
         _isConverting = true;
@@ -432,7 +470,8 @@ public partial class MainWindow : Window
         _isConverting = false;
     }
 
-    private readonly record struct SongInfo(string Title, string Artist, string Copyright, TextAlign Align, DefaultCover Cover);
+    private readonly record struct SongInfo(
+        string Title, string Artist, string Copyright, string[] TrackTitles, DefaultCover Cover);
 
     private bool ConvertOne(
         string inputPath, string outputPath, string repoRoot, string? imagePath, ImageSettings imageSettings, SongInfo songInfo)
@@ -446,6 +485,7 @@ public partial class MainWindow : Window
                 SongName = songInfo.Title,
                 Artist = songInfo.Artist,
                 Copyright = songInfo.Copyright,
+                TrackTitles = songInfo.TrackTitles,
             };
             mapper = MapperSelector.Select(header.ExpansionChips);
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPath))!);
@@ -464,7 +504,7 @@ public partial class MainWindow : Window
             {
                 case TargetMapper.Mapper31Nsf:
                     var capture = Mapper31RomBuilder.Build(
-                        repoRoot, header, Path.GetFullPath(inputPath), outputPath, imagePath, imageSettings, songInfo.Align, songInfo.Cover);
+                        repoRoot, header, Path.GetFullPath(inputPath), outputPath, imagePath, imageSettings, songInfo.Cover);
                     Log(capture.Summary);
                     break;
                 case TargetMapper.Mapper69Sunsoft5B:
@@ -472,7 +512,7 @@ public partial class MainWindow : Window
                     {
                         Log("Image is not supported on the Mapper 69 (Sunsoft 5B) target yet; ignoring.");
                     }
-                    Mapper69RomBuilder.Build(repoRoot, header, Path.GetFullPath(inputPath), outputPath, songInfo.Align);
+                    Mapper69RomBuilder.Build(repoRoot, header, Path.GetFullPath(inputPath), outputPath);
                     break;
                 default:
                     Log($"ROM generation for mapper {(int)mapper} ({mapper}) is not implemented yet.");

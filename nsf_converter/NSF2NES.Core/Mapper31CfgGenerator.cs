@@ -40,6 +40,9 @@ public static class Mapper31CfgGenerator
         /// </summary>
         public required bool HasImageBank { get; init; }
 
+        /// <summary>Whether a bank is reserved for the track title table (TITLESBANK, see Generate).</summary>
+        public required bool HasTitlesBank { get; init; }
+
         /// <summary>Physical bank always reserved for the player's own code - the true last bank of the ROM, whatever size it ends up being.</summary>
         public int DriverBankIndex => TotalBanks - 1;
 
@@ -57,6 +60,12 @@ public static class Mapper31CfgGenerator
         /// bank because the background data alone nearly fills ImageBankIndex.
         /// </summary>
         public int ImageSprBankIndex => TotalBanks - 3;
+
+        /// <summary>
+        /// Physical bank for the track title table when HasTitlesBank - right
+        /// before the image banks (or the driver's, without an image).
+        /// </summary>
+        public int TitlesBankIndex => TotalBanks - ReservedBanks(HasImageBank, HasTitlesBank);
 
         /// <summary>iNES header PRG-ROM-size byte (16KB units).</summary>
         public int PrgRomUnits => TotalBanks / BanksPerPrgRomUnit;
@@ -84,11 +93,12 @@ public static class Mapper31CfgGenerator
         /// but can occasionally force one extra doubling of PRG-ROM size for
         /// an NSF whose data lands exactly on a power-of-two boundary.
         /// </param>
-        public static BankLayout Compute(int pad, long nsfDataLength, bool hasImage)
+        /// <param name="hasTitles">Reserves one more bank for the track title table.</param>
+        public static BankLayout Compute(int pad, long nsfDataLength, bool hasImage, bool hasTitles = false)
         {
             long paddedLength = pad + nsfDataLength;
             int dataBanks = (int)((paddedLength + BankSize - 1) / BankSize);
-            int reservedBanks = ReservedBanks(hasImage);
+            int reservedBanks = ReservedBanks(hasImage, hasTitles);
             int rawTotalBanks = Math.Max(dataBanks + reservedBanks, MinTotalBanks);
             int totalBanks = NextPowerOfTwo(rawTotalBanks);
 
@@ -100,11 +110,14 @@ public static class Mapper31CfgGenerator
                     "bankswitch registers ($5FF8-$5FFF) can address.");
             }
 
-            return new BankLayout { DataBanks = dataBanks, TotalBanks = totalBanks, HasImageBank = hasImage };
+            return new BankLayout
+            {
+                DataBanks = dataBanks, TotalBanks = totalBanks, HasImageBank = hasImage, HasTitlesBank = hasTitles,
+            };
         }
 
-        /// <summary>Driver bank, plus the image's background and sprite banks if any.</summary>
-        public static int ReservedBanks(bool hasImage) => hasImage ? 3 : 1;
+        /// <summary>Driver bank, plus the image's background and sprite banks and the title bank if any.</summary>
+        public static int ReservedBanks(bool hasImage, bool hasTitles = false) => 1 + (hasImage ? 2 : 0) + (hasTitles ? 1 : 0);
 
         private static int NextPowerOfTwo(int value)
         {
@@ -122,11 +135,12 @@ public static class Mapper31CfgGenerator
     /// <param name="nsfDataLength">Length of the NSF file's data past its 128-byte header.</param>
     /// <param name="hasImage">See <see cref="BankLayout.Compute"/> - must match the value passed to <see cref="SongIncGenerator.Generate"/> for the same build, so both agree on TotalBanks/bank indices.</param>
     /// <param name="apuCapture">When enabled, adds the APURAM area and APUSHIM segment for its shims.</param>
-    public static string Generate(int pad, long nsfDataLength, bool hasImage, ApuCapturePlan? apuCapture = null)
+    /// <param name="hasTitles">Adds TITLESBANK for the track title table - must match <see cref="SongText.HasTrackTitles"/> for the same build.</param>
+    public static string Generate(int pad, long nsfDataLength, bool hasImage, ApuCapturePlan? apuCapture = null, bool hasTitles = false)
     {
         bool capture = apuCapture is { Enabled: true };
-        BankLayout layout = BankLayout.Compute(pad, nsfDataLength, hasImage);
-        int reservedBanks = BankLayout.ReservedBanks(hasImage);
+        BankLayout layout = BankLayout.Compute(pad, nsfDataLength, hasImage, hasTitles);
+        int reservedBanks = BankLayout.ReservedBanks(hasImage, hasTitles);
         int prgDataSize = (layout.TotalBanks - reservedBanks) * BankLayout.BankSize;
 
         var sb = new StringBuilder();
@@ -139,6 +153,11 @@ public static class Mapper31CfgGenerator
         sb.AppendLine("#  - PRG holds NSFDATA only. Its declared \"start\" ($8000) is never used to");
         sb.AppendLine("#    take an address (NSFDATA exports no symbols), so it can safely be much");
         sb.AppendLine("#    larger than the 16-bit address space without ld65 range errors.");
+        if (hasTitles)
+        {
+            sb.AppendLine("#  - TITLESBANK holds TITLES (the track title table), anchored at $E000 and read");
+            sb.AppendLine("#    through register 6 by core/song.s's draw_track_title (NSF_TITLES_BANK).");
+        }
         if (hasImage)
         {
             sb.AppendLine("#  - IMAGEBANK holds IMAGEDATA (the --image PNG's background CHR/nametable/palette -");
@@ -191,6 +210,10 @@ public static class Mapper31CfgGenerator
         }
         sb.AppendLine("    HEADER: start = $0000, size = $0010, file = %O, fill = yes;");
         sb.AppendLine($"    PRG:    start = $8000, size = ${prgDataSize:X}, file = %O, fill = yes;");
+        if (hasTitles)
+        {
+            sb.AppendLine("    TITLESBANK: start = $E000, size = $1000, file = %O, fill = yes;");
+        }
         if (hasImage)
         {
             sb.AppendLine("    IMAGESPRBANK: start = $E000, size = $1000, file = %O, fill = yes;");
@@ -203,6 +226,10 @@ public static class Mapper31CfgGenerator
         sb.AppendLine("    ZEROPAGE: load = ZP,                    type = zp;");
         sb.AppendLine("    HEADER:   load = HEADER,                type = ro;");
         sb.AppendLine("    NSFDATA:  load = PRG,                    type = ro;");
+        if (hasTitles)
+        {
+            sb.AppendLine("    TITLES:   load = TITLESBANK, start = $E000, type = ro;");
+        }
         if (hasImage)
         {
             sb.AppendLine("    IMAGESPRDATA: load = IMAGESPRBANK, start = $E000, type = ro;");
