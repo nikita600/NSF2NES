@@ -4,7 +4,7 @@
 
 .include "ppu_regs.inc"
 
-.importzp dec100, dec10, dec1
+.import dec100, dec10, dec1
 .import ascii_to_tile
 
 .export print_decimal

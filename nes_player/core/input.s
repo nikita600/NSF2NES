@@ -21,21 +21,12 @@ BTN_START  = $10
 BTN_LEFT   = $02
 BTN_RIGHT  = $01
 
-; Plain .import, not .importzp, for these: current_song and the rest of the
-; player's own persistent state (surviving across NSF_INIT_ADDR/NSF_PLAY_ADDR
-; calls, unlike e.g. controller_read_a below) live in general RAM on the
-; Mapper 69 target, not zero page - confirmed on a real 5B NSF that
-; no zero-page address is actually safe to share with a foreign engine's own
-; scratch/pointer usage (mappers/mapper69_main.s's own header comment has the
-; full story). .importzp would force zero-page opcodes ca65 can't legally use
-; for a $0200+ address, so these must stay plain even on the Mapper 31
-; target, where they still physically live in zero page ($0000 up,
-; core/main.s) unchanged - .import just costs one extra opcode byte to access
-; them there, nothing else changes.
+; Plain .import: the player's state lives in the player RAM block (BSS), not
+; zero page, on both targets - see core/main.s's ZEROPAGE comment.
 .import controller_state, controller_prev, current_song, track_changed
 .import player_state, status_changed
 .import timer_frames, timer_seconds, timer_minutes
-.importzp controller_read_a
+.import controller_read_a
 .importzp NSF_TOTAL_SONGS
 .importzp PLAYER_STOPPED, PLAYER_PLAYING
 .import apu_mute

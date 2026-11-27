@@ -29,13 +29,12 @@ STATUS_COL = SCREEN_CENTER_COL - (STATUS_TEXT_WIDTH / 2)
 TIME_TEXT_WIDTH = STATUS_TEXT_WIDTH + 5 ; + "mm" + ":" + "ss"
 TIME_COL = SCREEN_CENTER_COL - (TIME_TEXT_WIDTH / 2)
 
-; Plain .import for these - see input.s's own comment for why (general RAM
-; on Mapper 69, unchanged zero page on Mapper 31).
+; Plain .import for these - see input.s's own comment.
 .import current_song, track_changed
 .import player_state, status_changed
 .import timer_frames, timer_seconds, timer_minutes
 .importzp str_ptr_lo, str_ptr_hi
-.importzp nsf_init_a, nsf_init_x, nsf_init_y
+.import nsf_init_a, nsf_init_x, nsf_init_y
 .importzp NSF_STARTING_SONG, NSF_TOTAL_SONGS
 .importzp PPUCTRL_NMI_OFF
 .import screen_ctrl

@@ -36,7 +36,7 @@ public class ApuWritePatcherTests
     [Fact]
     public void Plan_PatchesExecutedAbsoluteStoresOnly()
     {
-        ApuCapturePlan plan = ApuWritePatcher.Plan(BuildHeader(), Program, framesPerSong: 4);
+        ApuCapturePlan plan = Plan(BuildHeader(), Program).Capture;
 
         Assert.True(plan.Enabled);
         Assert.Equal(3, plan.PatchedSites);
@@ -52,7 +52,7 @@ public class ApuWritePatcherTests
     [Fact]
     public void Plan_PointsEachPatchAtAMatchingShim()
     {
-        ApuCapturePlan plan = ApuWritePatcher.Plan(BuildHeader(), Program, framesPerSong: 4);
+        ApuCapturePlan plan = Plan(BuildHeader(), Program).Capture;
 
         foreach ((int offset, byte opcode) in new[] { (StaAbs, (byte)0x8D), (StaAbsX, (byte)0x9D), (StyAbs, (byte)0x8C) })
         {
@@ -62,57 +62,78 @@ public class ApuWritePatcherTests
             Assert.Equal((ushort)(Program[offset + 1] | (Program[offset + 2] << 8)), shim.Register);
         }
 
-        Assert.All(plan.Shims, s => Assert.InRange(s.Address, 0x0300, 0x07FF - ApuShim.Size + 1));
+        Assert.All(plan.Shims, s => Assert.InRange(s.Address, plan.ShadowAddress + Mapper31CfgGenerator.FixedRamSize, 0x07FF));
     }
 
     [Fact]
     public void Verify_PatchedCodeProducesIdenticalApuWrites()
     {
         NsfHeader header = BuildHeader();
-        ApuCapturePlan plan = ApuWritePatcher.Plan(header, Program, framesPerSong: 4);
+        ApuCapturePlan plan = Plan(header, Program).Capture;
 
         Assert.Null(ApuWritePatcher.Verify(header, Program, plan, framesPerSong: 4));
     }
 
     [Fact]
-    public void Plan_DisablesCaptureWhenSongUsesShadowRam()
+    public void Plan_PlacesPlayerRamAwayFromSongRam()
     {
-        byte[] program = [0x60, 0x8D, 0xE5, 0x02, 0x8D, 0x00, 0x40, 0x60]; // Play: STA $02E5 / STA $4000
+        byte[] program = [0x60, 0x8D, 0xF0, 0x07, 0x8D, 0x00, 0x40, 0x60]; // Play: STA $07F0 / STA $4000
 
-        ApuCapturePlan plan = ApuWritePatcher.Plan(BuildHeader(), program, framesPerSong: 1);
+        var (capture, ram) = Plan(BuildHeader(), program, framesPerSong: 1);
 
-        Assert.False(plan.Enabled);
-        Assert.Equal(program, plan.Data);
+        Assert.True(capture.Enabled);
+        Assert.Equal(ram.RamBase, capture.ShadowAddress);
+        Assert.True(ram.RamBase + ram.RamSize <= 0x07F0, $"block at ${ram.RamBase:X4} overlaps $07F0");
+        Assert.Equal(Mapper31CfgGenerator.FixedRamSize + capture.ShimRamSize, ram.RamSize);
+    }
+
+    [Fact]
+    public void Plan_DisablesCaptureWhenShimsDoNotFitAtOverride()
+    {
+        var options = new PlayerRamOptions(RamBase: (ushort)(0x0800 - Mapper31CfgGenerator.FixedRamSize));
+
+        var (capture, ram) = Plan(BuildHeader(), Program, options: options);
+
+        Assert.False(capture.Enabled);
+        Assert.Equal(options.RamBase, ram.RamBase);
+        Assert.Equal(Program, capture.Data);
     }
 
     [Fact]
     public void GenerateShimSource_EmitsStoreToRegisterAndShadow()
     {
-        ApuCapturePlan plan = ApuWritePatcher.Plan(BuildHeader(), Program, framesPerSong: 4);
+        ApuCapturePlan plan = Plan(BuildHeader(), Program).Capture;
 
         string asm = ApuWritePatcher.GenerateShimSource(plan);
 
         Assert.Contains(".segment \"APUSHIM\"", asm);
-        Assert.Contains("sta $4000,x\n    sta $02E0,x", asm.Replace("\r\n", "\n"));
-        Assert.Contains("sty $4015\n    sty $02F5", asm.Replace("\r\n", "\n"));
+        Assert.Contains($"sta $4000,x\n    sta ${plan.ShadowAddress:X4},x", asm.Replace("\r\n", "\n"));
+        Assert.Contains($"sty $4015\n    sty ${plan.ShadowAddress + 0x15:X4}", asm.Replace("\r\n", "\n"));
     }
 
     [Fact]
     public void SongIncAndCfg_UsePatchedDataAndShimSegment()
     {
         NsfHeader header = BuildHeader();
-        ApuCapturePlan plan = ApuWritePatcher.Plan(header, Program, framesPerSong: 4);
+        var (plan, ram) = Plan(header, Program);
 
         string inc = SongIncGenerator.Generate(
-            header, @"C:\songs\test.nsf", Program.Length, hasImage: false, apuCapture: (plan, @"C:\out\nsf_data.bin"));
-        string cfg = Mapper31CfgGenerator.Generate(pad: 0, Program.Length, hasImage: false, plan);
+            header, @"C:\songs\test.nsf", Program.Length, hasImage: false, apuCapture: (plan, @"C:\out\nsf_data.bin"), ram);
+        string cfg = Mapper31CfgGenerator.Generate(pad: 0, Program.Length, hasImage: false, plan, ram: ram);
 
         Assert.Contains("NSF_APU_CAPTURE   = 1", inc);
         Assert.Contains(".incbin \"C:/out/nsf_data.bin\"", inc);
         Assert.DoesNotContain("test.nsf\", $80", inc);
         Assert.Contains($"APURAM: start = ${plan.ShimRamStart:X4}, size = ${plan.ShimRamSize:X4}", cfg);
         Assert.Contains("APUSHIM:  load = LAST, run = APURAM", cfg);
+        Assert.Contains($"APU_SHADOW        = ${ram.RamBase:X4}", inc);
+        Assert.Contains($"RAM:    start = ${ram.RamBase + Mapper31CfgGenerator.ShadowSize:X4}", cfg);
+        Assert.Contains($"ZP:     start = ${ram.ZpBase:X4}, size = $0004", cfg);
     }
+
+    private static (ApuCapturePlan Capture, PlayerRamLayout Ram) Plan(
+        NsfHeader header, byte[] program, int framesPerSong = 4, PlayerRamOptions? options = null) =>
+        Mapper31RomBuilder.Plan(header, program, options ?? PlayerRamOptions.Auto, framesPerSong, verifyFrames: framesPerSong);
 
     private static NsfHeader BuildHeader() => new()
     {

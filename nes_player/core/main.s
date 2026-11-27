@@ -143,12 +143,12 @@ TRACK_TEXT_WIDTH = 6 + TRACK_DIGITS + 1 + TRACK_DIGITS ; "TRACK " + cur + "/" + 
 TRACK_COL = 16 - (TRACK_TEXT_WIDTH / 2)                ; 16 = 32-tile screen width / 2
 .exportzp TRACK_COL
 
-; Shadow copy of the write-only APU registers $4000-$401F, kept current by
-; the NSF's own (patched) stores through the APUSHIM shims and by apu.s's
-; own $4015 writes - see NSF2NES.Core/ApuCapture/ApuWritePatcher.cs. Must
-; match ApuWritePatcher.ShadowAddress; the generated .cfg ends RAMCODE's
-; area right below it. Only meaningful when NSF_APU_CAPTURE = 1.
-APU_SHADOW = $02E0
+; APU_SHADOW (song.inc): shadow copy of the write-only APU registers
+; $4000-$401F, kept current by the NSF's own (patched) stores through the
+; APUSHIM shims and by apu.s's own $4015 writes - see
+; NSF2NES.Core/ApuCapture/ApuWritePatcher.cs. The first 32 bytes of the
+; player RAM block; the generated .cfg starts RAMCODE's area right after it.
+; Only meaningful when NSF_APU_CAPTURE = 1.
 .export APU_SHADOW
 
 .segment "HEADER"
@@ -166,33 +166,33 @@ APU_SHADOW = $02E0
     .addr reset_handler
     .addr irq_handler
 
+; Zero page holds only the two pointers indirect addressing needs. They are
+; scratch, set right before every use and never live across a call into the
+; song, so the converter only has to place them on bytes the song never
+; reads (NSF2NES.Core/PlayerRam.cs). Everything else lives in BSS, inside
+; the player RAM block the song doesn't touch at all: the ripped song code
+; has no reserved zero-page range of its own and real NSFs do write to the
+; low addresses this player once used for its own bookkeeping.
 .segment "ZEROPAGE"
-current_song:      .res 1
-track_changed:     .res 1
-controller_state:  .res 1
-controller_prev:   .res 1
 str_ptr_lo:        .res 1
 str_ptr_hi:        .res 1
 nt_lo:             .res 1
 nt_hi:             .res 1
+
+.segment "BSS"
+current_song:      .res 1
+track_changed:     .res 1
+controller_state:  .res 1
+controller_prev:   .res 1
 dec100:            .res 1
 dec10:             .res 1
 dec1:              .res 1
 
-; Trampoline state for call_nsf_init/call_nsf_play (RAMCODE, see below).
-; nsf_init_a/x/y stage NSF_INIT_ADDR's call convention (song number / region
-; / 0) since call_nsf_init's own prologue needs A for the $5FFF write and
-; can't take an argument in A directly. Written immediately before, and read
-; immediately after, with no song code running in between, so - unlike a
-; value that had to survive across a Play call - these are safe to keep in
-; zero page: NSF_REG7_SONG itself is a compile-time constant baked directly
-; into call_nsf_init/call_nsf_play (see RAMCODE below), deliberately NOT a
-; zero-page variable, because the ripped song code has no reserved zero-page
-; range of its own and can - and for at least one real NSF, does - write to
-; the same low addresses this player uses for its own bookkeeping. A
-; zero-page copy of NSF_REG7_SONG would be one frame's Play call away from
-; being clobbered by the song's own code and silently feeding the wrong bank
-; into $5FFF on the next call.
+; Trampoline state for call_nsf_init (RAMCODE, see below): nsf_init_a/x/y
+; stage NSF_INIT_ADDR's call convention (song number / region / 0) since
+; call_nsf_init's own prologue needs A for the $5FFF write and can't take an
+; argument in A directly. NSF_REG7_SONG itself is a compile-time constant
+; baked into call_nsf_init/call_nsf_play, not a variable.
 nsf_init_a:        .res 1
 nsf_init_x:        .res 1
 nsf_init_y:        .res 1
@@ -237,16 +237,16 @@ attr_lo:           .res 1
 attr_quadrant:     .res 1
 attr_byte:         .res 1
 
-.exportzp current_song, track_changed, controller_state, controller_prev
 .exportzp str_ptr_lo, str_ptr_hi, nt_lo, nt_hi
-.exportzp dec100, dec10, dec1
-.exportzp nsf_init_a, nsf_init_x, nsf_init_y
-.exportzp image_row
-.exportzp timer_frames, timer_seconds, timer_minutes, timer_changed
-.exportzp player_state, status_changed
-.exportzp controller_read_a
-.exportzp attr_block_row, attr_block_col, attr_screen_row, attr_screen_col
-.exportzp attr_lo, attr_quadrant, attr_byte
+.export current_song, track_changed, controller_state, controller_prev
+.export dec100, dec10, dec1
+.export nsf_init_a, nsf_init_x, nsf_init_y
+.export image_row
+.export timer_frames, timer_seconds, timer_minutes, timer_changed
+.export player_state, status_changed
+.export controller_read_a
+.export attr_block_row, attr_block_col, attr_screen_row, attr_screen_col
+.export attr_lo, attr_quadrant, attr_byte
 
 .segment "CODE"
 
@@ -292,6 +292,11 @@ clear_ram:
     inx
     bne clear_ram
 
+    ; RAMCODE/APUSHIM load from the image sprite bank (or from this bank,
+    ; without an image) - see the generated mappers/mapper31.cfg. Register 6
+    ; shows it at $E000 for the copy; mapper31_init then sets every register.
+    lda #NSF_IMAGE_SPR_BANK
+    sta $5FFE
     jsr copy_ramcode
     jsr copy_apushim
     jsr mapper31_init
@@ -506,11 +511,9 @@ timer_tick_done:
 ; Copies RAMCODE (call_nsf_init/call_nsf_play below) from its ROM load
 ; location into RAM, where it actually executes from - see mappers/mapper31.cfg
 ; and README.md "Mapper 31: driver code must live at $F000". Must run before
-; the first call_nsf_init/call_nsf_play; safe to run anywhere in reset_handler
-; before that, since slot 7 still shows our own driver bank at reset (the one
-; guarantee Mapper 31 hardware makes at power-on) and RAMCODE's load location
-; lives in that same bank. Assumes __RAMCODE_SIZE__ fits in a byte - true for
-; the two small trampoline routines this holds.
+; the first call_nsf_init/call_nsf_play, with register 6 showing RAMCODE's
+; load bank (see reset_handler). Assumes __RAMCODE_SIZE__ fits in a byte -
+; true for the two small trampoline routines this holds.
 .proc copy_ramcode
     ldx #0
 loop:

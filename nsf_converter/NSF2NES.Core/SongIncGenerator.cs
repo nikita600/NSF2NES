@@ -32,10 +32,12 @@ public static class SongIncGenerator
     /// emitted into segment APUSHIM. Null (or a disabled plan) embeds the NSF
     /// unchanged and sets NSF_APU_CAPTURE = 0.
     /// </param>
+    /// <param name="ram">Player RAM placement - must match the cfg's; the APU shadow is its first bytes.</param>
     public static string Generate(
         NsfHeader header, string nsfAbsolutePath, long nsfDataLength, bool hasImage,
-        (ApuCapturePlan Plan, string DataPath)? apuCapture = null)
+        (ApuCapturePlan Plan, string DataPath)? apuCapture = null, PlayerRamLayout? ram = null)
     {
+        ram ??= PlayerRamLayout.Default(Mapper31CfgGenerator.FixedRamSize);
         bool capture = apuCapture is { Plan.Enabled: true };
         int pad = PadLength(header.LoadAddress);
         bool hasTitles = SongText.HasTrackTitles(header);
@@ -104,6 +106,7 @@ public static class SongIncGenerator
         sb.AppendLine($"NSF_IMAGE_SPR_BANK = {imageSprBankIndex}");
         sb.AppendLine($"NSF_TITLES_BANK   = {(hasTitles ? layout.TitlesBankIndex : 0)}");
         sb.AppendLine($"NSF_APU_CAPTURE   = {(capture ? 1 : 0)}");
+        sb.AppendLine($"APU_SHADOW        = ${ram.RamBase:X4}");
         SongText.AppendColumns(sb, header);
         sb.AppendLine();
         sb.AppendLine(".segment \"CODE\"");

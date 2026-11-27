@@ -17,7 +17,7 @@
 ;    nsf_bankswitch_init, image_row, attr_*) for upload_image's own dead
 ;    branch - ld65 requires every declared import in a linked .o to resolve
 ;    regardless of which .if branch got assembled out, so this file exports
-;    harmless dummies for all of them below (see the ZEROPAGE segment)
+;    harmless dummies for all of them below (see the BSS segment)
 ;    rather than forking ppu.s itself.
 ;  - No RAM trampoline (core/main.s's RAMCODE, call_nsf_init/call_nsf_play):
 ;    Mapper 31 needs one because its register 7 ($F000-$FFFF) is a real,
@@ -59,7 +59,7 @@
 .export track_title_lo, track_title_hi
 .exportzp SONG_NAME_COL, ARTIST_COL, COPYRIGHT_COL
 
-; No APU capture on this target yet, and songs here may use all of $0200-$07FF.
+; No APU capture on this target yet.
 ; Pointing apu.s's shadow at the APU itself turns its shadow writes into a
 ; harmless repeat of the same $4015 write.
 APU_SHADOW = $4000
@@ -100,22 +100,27 @@ TRACK_COL = 16 - (TRACK_TEXT_WIDTH / 2)
     .addr reset_handler
     .addr irq_handler
 
+; Zero page: only the pointers indirect addressing needs, scratch set before
+; each use - see core/main.s's ZEROPAGE comment. Placed on bytes the song
+; never reads (mappers/mapper69.cfg, NSF2NES.Core/PlayerRam.cs).
 .segment "ZEROPAGE"
 str_ptr_lo:        .res 1
 str_ptr_hi:        .res 1
 nt_lo:             .res 1
 nt_hi:             .res 1
+.exportzp str_ptr_lo, str_ptr_hi, nt_lo, nt_hi
+
+; Everything else is in the player RAM block (mappers/mapper69.cfg), placed
+; where the song doesn't touch RAM. Zero page is not safe for state that
+; must survive Init/Play calls: a real 5B NSF writes $00E0, where
+; current_song once lived, from many places in both Init and Play.
+.segment "BSS"
 dec100:            .res 1
 dec10:             .res 1
 dec1:              .res 1
 
 ; Stages NSF_INIT_ADDR's call convention (song number / region / 0) for
-; call_nsf_init below - see core/main.s's own nsf_init_a/x/y for why these
-; stay zero page rather than being passed straight in A (call_nsf_init's own
-; prologue would clobber it). Safe to leave in zero page unlike the state
-; below: written immediately before call_nsf_init and consumed immediately
-; inside it, before NSF_INIT_ADDR (the ripped engine) ever runs - never
-; exposed across a call into it, unlike current_song and the rest.
+; call_nsf_init below - see core/main.s's own nsf_init_a/x/y.
 nsf_init_a:        .res 1
 nsf_init_x:        .res 1
 nsf_init_y:        .res 1
@@ -140,30 +145,13 @@ NSF_IMAGE_BANK = 0
 NSF_IMAGE_SPR_BANK = 0
 .exportzp NSF_IMAGE_BANK, NSF_IMAGE_SPR_BANK
 
-.exportzp str_ptr_lo, str_ptr_hi, nt_lo, nt_hi
-.exportzp dec100, dec10, dec1
-.exportzp nsf_init_a, nsf_init_x, nsf_init_y
-.exportzp controller_read_a
-.exportzp image_row
-.exportzp attr_block_row, attr_block_col, attr_screen_row, attr_screen_col
-.exportzp attr_lo, attr_quadrant, attr_byte
+.export dec100, dec10, dec1
+.export nsf_init_a, nsf_init_x, nsf_init_y
+.export controller_read_a
+.export image_row
+.export attr_block_row, attr_block_col, attr_screen_row, attr_screen_col
+.export attr_lo, attr_quadrant, attr_byte
 
-; General RAM ($0200+, mappers/mapper69.cfg), not zero page: this is the
-; player's own PERSISTENT state - it must survive across NSF_INIT_ADDR/
-; NSF_PLAY_ADDR calls (current_song/track_changed for the next button press's
-; baseline; player_state/timer_* for nmi_handler's own logic next frame), and
-; zero page turned out not to be safe for that. Confirmed directly against
-; a real 5B NSF (Mesen debugger, write breakpoint on $00E0, the address
-; these used to live at): NSF_INIT_ADDR and NSF_PLAY_ADDR both write there repeatedly,
-; from many different code locations, as part of the engine's own unrelated
-; internal state (very likely a zero-page pointer pair of its own, given the
-; address and how pervasively it's touched) - not something restoring our own
-; value afterward can coexist with, since doing so overwrites whatever the
-; engine itself needed to persist there for its own next call. General RAM
-; is far less likely to be touched at all by a compact, zero-page-optimized
-; 6502 sound engine. input.s/song.s import all of these as plain (non-zp)
-; symbols for exactly this reason - see input.s's own comment.
-.segment "BSS"
 current_song:      .res 1
 track_changed:     .res 1
 controller_state:  .res 1
@@ -186,7 +174,7 @@ status_changed:    .res 1
 .export screen_ctrl
 screen_ctrl: .byte 0
 
-; Dummy - see the ZEROPAGE segment comment above. core/ppu.s imports this
+; Dummy - see the BSS segment comment above. core/ppu.s imports this
 ; unconditionally too (upload_image's dead branch reads nsf_bankswitch_init+6
 ; to restore Mapper 31's register 6 after showing the image bank - not
 ; applicable here, Mapper 69 has no $5FF8-$5FFF registers at all).
@@ -334,46 +322,16 @@ timer_tick_done:
 ;
 ; Re-runs mapper69_init first, every time - see its own comment (mapper69_s5b.s)
 ; for why.
-;
-; Saves/restores current_song on the CPU hardware stack around the call -
-; confirmed directly against a real 5B NSF (Mesen debugger, write
-; breakpoint on $00E0): NSF_INIT_ADDR writes to that exact zero-page byte 4 bytes into its
-; own code ($9F34, for NSF_INIT_ADDR = $9F30), as part of its own unrelated
-; internal setup, with no way for us to know or avoid it - no fixed zero-page
-; address is actually safe from a foreign engine's own scratch usage (see
-; core/main.s's NSF_REG7_SONG comment for the same class of risk on Mapper
-; 31). Restoring current_song from the stack (a completely separate memory
-; region, $0100-$01FF, that a normal subroutine has no reason to touch)
-; immediately after the call is what keeps both the on-screen track number
-; and the next button press's next_track/prev_track increment baseline
-; (input.s) correct despite that write.
 .export call_nsf_init
 .proc call_nsf_init
     jsr mapper69_init
-    lda current_song
-    pha
     lda nsf_init_a
     ldx nsf_init_x
     ldy nsf_init_y
-    jsr NSF_INIT_ADDR
-    pla
-    sta current_song
-    rts
+    jmp NSF_INIT_ADDR
 .endproc
 
 ; Calls NSF_PLAY_ADDR (no arguments, per the NSF spec's Play calling
-; convention). Same "runs safely from ROM" reasoning as call_nsf_init above,
-; and the same current_song save/restore - Play shares the ripped engine's
-; own zero-page scratch usage with Init (both are the same ripped engine), and
-; Play runs every single frame (nmi_handler), so leaving this out here would
-; still corrupt current_song between track switches even with call_nsf_init
-; fixed above.
+; convention). Same "runs safely from ROM" reasoning as call_nsf_init above.
 .export call_nsf_play
-.proc call_nsf_play
-    lda current_song
-    pha
-    jsr NSF_PLAY_ADDR
-    pla
-    sta current_song
-    rts
-.endproc
+call_nsf_play = NSF_PLAY_ADDR

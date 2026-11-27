@@ -10,6 +10,15 @@ namespace NSF2NES.Core;
 /// </summary>
 public static class Mapper31CfgGenerator
 {
+    /// <summary>APU register shadow ($4000-$401F) at the start of the player RAM block.</summary>
+    public const int ShadowSize = 0x20;
+
+    /// <summary>RAMCODE + BSS, right after the shadow. ld65 fails the build if they outgrow it.</summary>
+    public const int RamSize = 0x70;
+
+    /// <summary>Player RAM block without the APU shims, which follow it.</summary>
+    public const int FixedRamSize = ShadowSize + RamSize;
+
     /// <summary>
     /// Bank accounting for a Mapper 31 build: how many 4KB banks the NSF
     /// data needs, how many the physical PRG-ROM ends up with once rounded
@@ -136,9 +145,13 @@ public static class Mapper31CfgGenerator
     /// <param name="hasImage">See <see cref="BankLayout.Compute"/> - must match the value passed to <see cref="SongIncGenerator.Generate"/> for the same build, so both agree on TotalBanks/bank indices.</param>
     /// <param name="apuCapture">When enabled, adds the APURAM area and APUSHIM segment for its shims.</param>
     /// <param name="hasTitles">Adds TITLESBANK for the track title table - must match <see cref="SongText.HasTrackTitles"/> for the same build.</param>
-    public static string Generate(int pad, long nsfDataLength, bool hasImage, ApuCapturePlan? apuCapture = null, bool hasTitles = false)
+    /// <param name="ram">Player RAM placement; null = <see cref="PlayerRamLayout.Default"/>.</param>
+    public static string Generate(
+        int pad, long nsfDataLength, bool hasImage, ApuCapturePlan? apuCapture = null, bool hasTitles = false,
+        PlayerRamLayout? ram = null)
     {
         bool capture = apuCapture is { Enabled: true };
+        ram ??= PlayerRamLayout.Default(FixedRamSize);
         BankLayout layout = BankLayout.Compute(pad, nsfDataLength, hasImage, hasTitles);
         int reservedBanks = BankLayout.ReservedBanks(hasImage, hasTitles);
         int prgDataSize = (layout.TotalBanks - reservedBanks) * BankLayout.BankSize;
@@ -169,7 +182,9 @@ public static class Mapper31CfgGenerator
             sb.AppendLine("#    right before the driver's own (LAST), so its bank number is always");
             sb.AppendLine("#    TotalBanks-2 regardless of how large NSFDATA is.");
             sb.AppendLine("#  - IMAGESPRBANK holds IMAGESPRDATA (the image's sprite CHR/palette/OAM),");
-            sb.AppendLine("#    also anchored at $E000 and read the same way, at TotalBanks-3.");
+            sb.AppendLine("#    also anchored at $E000 and read the same way, at TotalBanks-3. It also");
+            sb.AppendLine("#    holds the load images of RAMCODE/APUSHIM, copied to RAM once at boot");
+            sb.AppendLine("#    (core/main.s), to keep LAST's space for code.");
         }
         sb.AppendLine("#  - LAST holds CODE + VECTORS, genuinely anchored at $F000: this is the other");
         sb.AppendLine("#    memory area whose addresses are real (JMP/JSR/.addr all resolve within");
@@ -182,13 +197,14 @@ public static class Mapper31CfgGenerator
         sb.AppendLine("# the one piece of our own code that must still be reachable via JSR/RTS at the");
         sb.AppendLine("# moment slot 7 is switched away to the NSF's own bank for an Init/Play call -");
         sb.AppendLine("# see core/main.s and README.md \"Mapper 31: driver code must live at $F000\".");
-        sb.AppendLine("# RAM also holds BSS (oscilloscope screen state, core/scope.s) and ends at");
-        sb.AppendLine("# $02E0: $02E0-$02FF is the APU register shadow (core/main.s).");
+        sb.AppendLine("# RAM also holds BSS (the player's own state). The player RAM block is the");
+        sb.AppendLine("# APU register shadow (APU_SHADOW, song.inc), then RAM, then APURAM, placed");
+        sb.AppendLine("# where the song doesn't touch RAM (NSF2NES.Core/PlayerRam.cs). ZP holds the");
+        sb.AppendLine("# only zero-page variables, the string/copy pointers.");
         if (capture)
         {
-            sb.AppendLine("# APURAM holds APUSHIM: the APU store shims the patched NSF code JSRs to,");
-            sb.AppendLine("# placed in RAM the song never touched during the build-time trace - see");
-            sb.AppendLine("# NSF2NES.Core/ApuCapture/ApuWritePatcher.cs.");
+            sb.AppendLine("# APURAM holds APUSHIM: the APU store shims the patched NSF code JSRs to -");
+            sb.AppendLine("# see NSF2NES.Core/ApuCapture/ApuWritePatcher.cs.");
         }
         sb.AppendLine("#");
         sb.AppendLine($"# NSF data needs {layout.DataBanks} bank(s); the physical ROM is " +
@@ -202,8 +218,8 @@ public static class Mapper31CfgGenerator
         }
         sb.AppendLine();
         sb.AppendLine("MEMORY {");
-        sb.AppendLine("    ZP:     start = $0000, size = $0100, type = rw, file = \"\";");
-        sb.AppendLine("    RAM:    start = $0200, size = $00E0, type = rw, file = \"\";");
+        sb.AppendLine($"    ZP:     start = ${ram.ZpBase:X4}, size = ${PlayerRamLayout.ZpSize:X4}, type = rw, file = \"\";");
+        sb.AppendLine($"    RAM:    start = ${ram.RamBase + ShadowSize:X4}, size = ${RamSize:X4}, type = rw, file = \"\";");
         if (capture)
         {
             sb.AppendLine($"    APURAM: start = ${apuCapture!.ShimRamStart:X4}, size = ${apuCapture.ShimRamSize:X4}, type = rw, file = \"\";");
@@ -236,11 +252,12 @@ public static class Mapper31CfgGenerator
             sb.AppendLine("    IMAGEDATA: load = IMAGEBANK, start = $E000, type = ro;");
         }
         sb.AppendLine("    CODE:     load = LAST, start = $F000,    type = ro;");
-        sb.AppendLine("    RAMCODE:  load = LAST, run = RAM,        type = rw, define = yes;");
+        string ramLoad = hasImage ? "IMAGESPRBANK" : "LAST";
+        sb.AppendLine($"    RAMCODE:  load = {ramLoad}, run = RAM,        type = rw, define = yes;");
         sb.AppendLine("    BSS:      load = RAM,                    type = bss;");
         if (capture)
         {
-            sb.AppendLine("    APUSHIM:  load = LAST, run = APURAM,     type = rw, define = yes;");
+            sb.AppendLine($"    APUSHIM:  load = {ramLoad}, run = APURAM,     type = rw, define = yes;");
         }
         sb.AppendLine("    VECTORS:  load = LAST, start = $FFFA,    type = ro;");
         sb.AppendLine("}");

@@ -25,6 +25,9 @@ public sealed class ApuCapturePlan
 
     public required bool Enabled { get; init; }
 
+    /// <summary>Shadow of $4000-$401F in CPU RAM; must match APU_SHADOW (song.inc).</summary>
+    public required ushort ShadowAddress { get; init; }
+
     /// <summary>Start of the shim block in CPU RAM (meaningless when disabled).</summary>
     public required ushort ShimRamStart { get; init; }
 
@@ -46,6 +49,22 @@ public sealed class ApuCapturePlan
         : "APU capture disabled: " + string.Join(" ", Notes);
 }
 
+/// <summary>Patchable APU stores found by <see cref="ApuWritePatcher.FindSites"/>.</summary>
+public sealed class ApuPatchSites
+{
+    internal List<(int Offset, byte Opcode, ushort Register)> Sites { get; init; } = [];
+
+    /// <summary>One shim per distinct (opcode, register) pair, in shim order.</summary>
+    public required IReadOnlyList<(byte Opcode, ushort Register)> ShimKeys { get; init; }
+
+    public required int Unpatched { get; init; }
+
+    /// <summary>Tracer warnings and reasons capture can't be enabled.</summary>
+    public required IReadOnlyList<string> Notes { get; init; }
+
+    public int ShimRamSize => ShimKeys.Count * ApuShim.Size;
+}
+
 /// <summary>
 /// Redirects an NSF's APU register stores through RAM shims so the player can
 /// keep a shadow copy of the (write-only) APU registers.
@@ -58,44 +77,17 @@ public sealed class ApuCapturePlan
 /// shadow, then returns. JSR/RTS leave A/X/Y and flags alone; the cost is two
 /// stack bytes and ~18 cycles per write. Skipped: indirect stores, stores from
 /// code running in RAM, instructions whose bytes are also read as data or
-/// jumped into, and instructions straddling a 4KB bank boundary.
+/// jumped into, and instructions straddling a 4KB bank boundary. Where the
+/// shadow and shims go is up to the caller (<see cref="PlayerRamAllocator"/>).
 /// </remarks>
 public static class ApuWritePatcher
 {
-    /// <summary>Shadow of $4000-$401F; must match APU_SHADOW in nes_player/core/main.s.</summary>
-    public const ushort ShadowAddress = 0x02E0;
-
-    /// <summary>The player's own RAM page: RAMCODE, BSS (oscilloscope state) and the shadow.</summary>
-    private const ushort PlayerPage = 0x0200;
-
-    /// <summary>RAM searched for a free shim block: above the player's own RAMCODE/shadow page.</summary>
-    private const ushort SearchStart = 0x0300, SearchEnd = 0x0800;
-
-    /// <summary>Bytes left untouched before the shim block, in case the song uses RAM the trace never reached.</summary>
-    private const int Margin = 8;
-
     /// <summary>Default trace length: three minutes per track covers the loop of almost any song.</summary>
     public const int DefaultFramesPerSong = 60 * 180;
 
-    /// <param name="nsfData">The NSF file's bytes past its 128-byte header.</param>
-    public static ApuCapturePlan Plan(NsfHeader header, byte[] nsfData, int framesPerSong = DefaultFramesPerSong)
-    {
-        var tracer = new NsfTracer(header, nsfData);
-        tracer.TraceAllSongs(framesPerSong);
-        return Plan(header, nsfData, tracer);
-    }
-
-    public static ApuCapturePlan Plan(NsfHeader header, byte[] nsfData, NsfTracer tracer)
+    public static ApuPatchSites FindSites(NsfTracer tracer)
     {
         var notes = new List<string>(tracer.Warnings);
-        int pad = SongIncGenerator.PadLength(header.LoadAddress);
-
-        if (Enumerable.Range(PlayerPage, 0x100).Any(a => tracer.RamTouched[a]))
-        {
-            notes.Add($"the song uses RAM at ${PlayerPage:X4}-${PlayerPage + 0xFF:X4}, reserved by the player.");
-            return Disabled(nsfData, notes);
-        }
-
         var sites = new List<(int Offset, byte Opcode, ushort Register)>();
         int unpatched = 0;
         foreach ((int offset, byte opcode) in tracer.ApuWriters.OrderBy(w => w.Key))
@@ -113,25 +105,36 @@ public static class ApuWritePatcher
         if (sites.Count == 0)
         {
             notes.Add("no patchable APU stores found.");
-            return Disabled(nsfData, notes, unpatched);
         }
 
-        var shimKeys = sites.Select(s => (s.Opcode, s.Register)).Distinct().Order().ToList();
-        int blockSize = shimKeys.Count * ApuShim.Size;
-        if (FindFreeRam(tracer.RamTouched, blockSize) is not { } start)
+        return new ApuPatchSites
         {
-            notes.Add($"no {blockSize}-byte span of RAM the song leaves unused.");
-            return Disabled(nsfData, notes, unpatched);
+            Sites = sites,
+            ShimKeys = sites.Select(s => (s.Opcode, s.Register)).Distinct().Order().ToList(),
+            Unpatched = unpatched,
+            Notes = notes,
+        };
+    }
+
+    /// <summary>Patches every site to JSR its shim; shims are laid out from <paramref name="shimStart"/>.</summary>
+    /// <param name="nsfData">The NSF file's bytes past its 128-byte header.</param>
+    public static ApuCapturePlan Plan(
+        NsfHeader header, byte[] nsfData, ApuPatchSites sites, ushort shadowAddress, ushort shimStart)
+    {
+        if (sites.Sites.Count == 0)
+        {
+            return Disabled(nsfData, sites.Notes, sites.Unpatched);
         }
 
-        var shims = shimKeys
-            .Select((k, i) => new ApuShim(k.Opcode, k.Register, (ushort)(start + i * ApuShim.Size)))
+        int pad = SongIncGenerator.PadLength(header.LoadAddress);
+        var shims = sites.ShimKeys
+            .Select((k, i) => new ApuShim(k.Opcode, k.Register, (ushort)(shimStart + i * ApuShim.Size)))
             .ToList();
         var shimByKey = shims.ToDictionary(s => (s.Opcode, s.Register), s => s.Address);
 
         byte[] padded = new byte[pad + nsfData.Length];
         nsfData.CopyTo(padded, pad);
-        foreach (var site in sites)
+        foreach (var site in sites.Sites)
         {
             ushort target = shimByKey[(site.Opcode, site.Register)];
             padded[site.Offset] = 0x20; // JSR
@@ -143,11 +146,12 @@ public static class ApuWritePatcher
         {
             Data = padded[pad..],
             Enabled = true,
-            ShimRamStart = start,
+            ShadowAddress = shadowAddress,
+            ShimRamStart = shimStart,
             Shims = shims,
-            PatchedSites = sites.Count,
-            UnpatchedSites = unpatched,
-            Notes = notes,
+            PatchedSites = sites.Sites.Count,
+            UnpatchedSites = sites.Unpatched,
+            Notes = sites.Notes,
         };
     }
 
@@ -166,7 +170,7 @@ public static class ApuWritePatcher
             {
                 0x9D => ",x", 0x99 => ",y", _ => "",
             };
-            ushort shadow = (ushort)(ShadowAddress + (shim.Register - NsfTracer.ApuFirst));
+            ushort shadow = (ushort)(plan.ShadowAddress + (shim.Register - NsfTracer.ApuFirst));
             sb.AppendLine($"    .assert * = ${shim.Address:X4}, error, \"APU shim moved\"");
             sb.AppendLine($"    {mnemonic} ${shim.Register:X4}{index}");
             sb.AppendLine($"    {mnemonic} ${shadow:X4}{index}");
@@ -190,11 +194,13 @@ public static class ApuWritePatcher
         }
 
         int shadowLength = NsfTracer.ApuLast - NsfTracer.ApuFirst + 1;
-        ushort overlayStart = ShadowAddress;
-        byte[] overlay = new byte[plan.ShimRamStart + plan.ShimRamSize - overlayStart];
+        ushort shadowAddress = plan.ShadowAddress;
+        int overlayStart = Math.Min(shadowAddress, plan.ShimRamStart);
+        int overlayEnd = Math.Max(shadowAddress + shadowLength, plan.ShimRamStart + plan.ShimRamSize);
+        byte[] overlay = new byte[overlayEnd - overlayStart];
         foreach (ApuShim shim in plan.Shims)
         {
-            shim.Encode(ShadowAddress).CopyTo(overlay, shim.Address - overlayStart);
+            shim.Encode(shadowAddress).CopyTo(overlay, shim.Address - overlayStart);
         }
 
         for (int song = 0; song < header.TotalSongs; song++)
@@ -208,7 +214,7 @@ public static class ApuWritePatcher
             var patched = new NsfTracer(header, plan.Data)
             {
                 ApuWriteObserver = (a, v) => { actual.Add((a, v)); shadow[a - NsfTracer.ApuFirst] = v; },
-                RamOverlay = (overlayStart, overlay),
+                RamOverlay = ((ushort)overlayStart, overlay),
             };
             patched.TraceSong(song, framesPerSong);
 
@@ -236,9 +242,9 @@ public static class ApuWritePatcher
             byte[] ram = patched.SnapshotRam();
             for (int r = 0; r < shadowLength; r++)
             {
-                if (ram[ShadowAddress + r] != shadow[r])
+                if (ram[shadowAddress + r] != shadow[r])
                 {
-                    return $"track {song + 1}: shadow of ${NsfTracer.ApuFirst + r:X4} is ${ram[ShadowAddress + r]:X2}, APU has ${shadow[r]:X2}.";
+                    return $"track {song + 1}: shadow of ${NsfTracer.ApuFirst + r:X4} is ${ram[shadowAddress + r]:X2}, APU has ${shadow[r]:X2}.";
                 }
             }
         }
@@ -271,39 +277,11 @@ public static class ApuWritePatcher
         return register is >= NsfTracer.ApuFirst and <= NsfTracer.ApuLast;
     }
 
-    /// <summary>Start of the largest untouched span in $0300-$07FF, if it fits the block plus margin.</summary>
-    private static ushort? FindFreeRam(bool[] touched, int size)
-    {
-        int bestStart = -1, bestLength = 0;
-        int runStart = SearchStart;
-        for (int a = SearchStart; a <= SearchEnd; a++)
-        {
-            if (a == SearchEnd || touched[a])
-            {
-                int length = a - runStart;
-                if (length > bestLength)
-                {
-                    bestStart = runStart;
-                    bestLength = length;
-                }
-
-                runStart = a + 1;
-            }
-        }
-
-        if (bestLength < size)
-        {
-            return null;
-        }
-
-        int margin = Math.Min(Margin, bestLength - size);
-        return (ushort)(bestStart + margin);
-    }
-
-    private static ApuCapturePlan Disabled(byte[] nsfData, List<string> notes, int unpatched = 0) => new()
+    public static ApuCapturePlan Disabled(byte[] nsfData, IReadOnlyList<string> notes, int unpatched = 0) => new()
     {
         Data = nsfData,
         Enabled = false,
+        ShadowAddress = 0,
         ShimRamStart = 0,
         Shims = [],
         PatchedSites = 0,

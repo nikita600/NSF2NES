@@ -451,10 +451,22 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (!PlayerRamOptions.TryParseAddress(RamBaseBox.Text, 0x07FF, out int? ramBase))
+        {
+            StatusText.Text = "Player RAM: hex address up to $07FF, or empty for auto.";
+            return;
+        }
+        if (!PlayerRamOptions.TryParseAddress(ZpBaseBox.Text, 0xFF, out int? zpBase))
+        {
+            StatusText.Text = "Zero page: hex address up to $FF, or empty for auto.";
+            return;
+        }
+
         string? imagePath = NonEmpty(ImagePathBox.Text);
         ImageSettings imageSettings = ReadImageSettings();
         SongInfo songInfo = new(
-            TitleBox.Text ?? "", ArtistBox.Text ?? "", CopyrightBox.Text ?? "", ReadTrackTitles(), ReadDefaultCover());
+            TitleBox.Text ?? "", ArtistBox.Text ?? "", CopyrightBox.Text ?? "", ReadTrackTitles(), ReadDefaultCover(),
+            new PlayerRamOptions((ushort?)ramBase, (byte?)zpBase));
         string repoRoot = _repoRoot;
 
         _isConverting = true;
@@ -471,7 +483,7 @@ public partial class MainWindow : Window
     }
 
     private readonly record struct SongInfo(
-        string Title, string Artist, string Copyright, string[] TrackTitles, DefaultCover Cover);
+        string Title, string Artist, string Copyright, string[] TrackTitles, DefaultCover Cover, PlayerRamOptions Ram);
 
     private bool ConvertOne(
         string inputPath, string outputPath, string repoRoot, string? imagePath, ImageSettings imageSettings, SongInfo songInfo)
@@ -503,8 +515,10 @@ public partial class MainWindow : Window
             switch (mapper)
             {
                 case TargetMapper.Mapper31Nsf:
-                    var capture = Mapper31RomBuilder.Build(
-                        repoRoot, header, Path.GetFullPath(inputPath), outputPath, imagePath, imageSettings, songInfo.Cover);
+                    var (capture, ram) = Mapper31RomBuilder.Build(
+                        repoRoot, header, Path.GetFullPath(inputPath), outputPath, imagePath, imageSettings, songInfo.Cover,
+                        songInfo.Ram);
+                    Log(ram.Summary);
                     Log(capture.Summary);
                     break;
                 case TargetMapper.Mapper69Sunsoft5B:
@@ -512,7 +526,8 @@ public partial class MainWindow : Window
                     {
                         Log("Image is not supported on the Mapper 69 (Sunsoft 5B) target yet; ignoring.");
                     }
-                    Mapper69RomBuilder.Build(repoRoot, header, Path.GetFullPath(inputPath), outputPath);
+                    Log(Mapper69RomBuilder.Build(
+                        repoRoot, header, Path.GetFullPath(inputPath), outputPath, songInfo.Ram).Summary);
                     break;
                 default:
                     Log($"ROM generation for mapper {(int)mapper} ({mapper}) is not implemented yet.");

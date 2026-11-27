@@ -8,11 +8,11 @@ if (cliArgs.Length > 0 && cliArgs[0] == "convert")
 }
 
 // Option flags (--image, --cover, --image-gray, --image-tint, --image-dither, --image-dither-strength,
-// see NSF2NES.Core/ImageIncGenerator.cs; --track-titles). Pulled out before the rest of argument
+// see NSF2NES.Core/ImageIncGenerator.cs; --track-titles; --ram-base, --zp-base, see NSF2NES.Core/PlayerRam.cs). Pulled out before the rest of argument
 // parsing below so they can appear anywhere and don't interfere with the
 // single/-o/batch/drop forms.
 var remainingArgs = new List<string>(cliArgs);
-string? imagePath, coverArg, ditherArg, strengthArg, tintArg, titlesArg;
+string? imagePath, coverArg, ditherArg, strengthArg, tintArg, titlesArg, ramBaseArg, zpBaseArg;
 try
 {
     imagePath = TakeFlagValue(remainingArgs, "--image");
@@ -21,6 +21,8 @@ try
     ditherArg = TakeFlagValue(remainingArgs, "--image-dither");
     strengthArg = TakeFlagValue(remainingArgs, "--image-dither-strength");
     tintArg = TakeFlagValue(remainingArgs, "--image-tint");
+    ramBaseArg = TakeFlagValue(remainingArgs, "--ram-base");
+    zpBaseArg = TakeFlagValue(remainingArgs, "--zp-base");
 }
 catch (ArgumentException ex)
 {
@@ -64,6 +66,18 @@ if (strengthArg is not null
     return 1;
 }
 
+if (!PlayerRamOptions.TryParseAddress(ramBaseArg, 0x07FF, out int? ramBase))
+{
+    Console.Error.WriteLine($"--ram-base must be a hex address up to $07FF, got '{ramBaseArg}'.");
+    return 1;
+}
+if (!PlayerRamOptions.TryParseAddress(zpBaseArg, 0xFF, out int? zpBase))
+{
+    Console.Error.WriteLine($"--zp-base must be a hex address up to $FF, got '{zpBaseArg}'.");
+    return 1;
+}
+var ramOptions = new PlayerRamOptions((ushort?)ramBase, (byte?)zpBase);
+
 var imageSettings = new ImageSettings(imageGray, dither, ditherStrength, tintHues);
 cliArgs = remainingArgs.ToArray();
 
@@ -82,7 +96,7 @@ if (titlesArg is not null)
     }
 }
 
-var options = new BuildOptions(imagePath, imageSettings, cover, trackTitles);
+var options = new BuildOptions(imagePath, imageSettings, cover, trackTitles, ramOptions);
 int exitCode = Run(cliArgs, options);
 
 // Dropping a file/folder onto the exe launches it attached to a real
@@ -241,9 +255,10 @@ static bool ConvertOne(string inputPath, string outputPath, string repoRoot, Bui
         switch (mapper)
         {
             case TargetMapper.Mapper31Nsf:
-                var capture = Mapper31RomBuilder.Build(
+                var (capture, ram) = Mapper31RomBuilder.Build(
                     repoRoot, header, Path.GetFullPath(inputPath), outputPath, options.ImagePath, options.ImageSettings,
-                    defaultCover: options.Cover);
+                    defaultCover: options.Cover, ramOptions: options.Ram);
+                Console.WriteLine(ram.Summary);
                 Console.WriteLine(capture.Summary);
                 break;
             case TargetMapper.Mapper69Sunsoft5B:
@@ -252,7 +267,8 @@ static bool ConvertOne(string inputPath, string outputPath, string repoRoot, Bui
                     Console.Error.WriteLine(
                         "--image is not supported on the Mapper 69 (Sunsoft 5B) target yet; ignoring.");
                 }
-                Mapper69RomBuilder.Build(repoRoot, header, Path.GetFullPath(inputPath), outputPath);
+                Console.WriteLine(Mapper69RomBuilder.Build(
+                    repoRoot, header, Path.GetFullPath(inputPath), outputPath, options.Ram).Summary);
                 break;
             default:
                 Console.Error.WriteLine(
@@ -287,6 +303,8 @@ static void PrintUsage()
     Console.Error.WriteLine("                         --image-gray/--image-tint, none otherwise)");
     Console.Error.WriteLine("  --image-dither-strength <f>  Dither strength in (0, 1] (default 1.0)");
     Console.Error.WriteLine("  --track-titles <file>  Text file with one track title per line (line N = track N)");
+    Console.Error.WriteLine("  --ram-base <hex>       Player RAM block address, $0100-$07FF (default: picked from a trace)");
+    Console.Error.WriteLine("  --zp-base <hex>        Player zero-page pointers address, $00-$FC (default: picked from a trace)");
 }
 
 // Removes "<flag> <value>" from args and returns the value, or null if the flag is absent.
@@ -308,4 +326,5 @@ static string? TakeFlagValue(List<string> args, string flag)
     return value;
 }
 
-record BuildOptions(string? ImagePath, ImageSettings ImageSettings, DefaultCover Cover, IReadOnlyList<string> TrackTitles);
+record BuildOptions(
+    string? ImagePath, ImageSettings ImageSettings, DefaultCover Cover, IReadOnlyList<string> TrackTitles, PlayerRamOptions Ram);

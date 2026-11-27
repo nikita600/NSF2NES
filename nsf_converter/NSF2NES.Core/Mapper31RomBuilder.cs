@@ -16,10 +16,12 @@ public static class Mapper31RomBuilder
     /// </param>
     /// <param name="imageSettings">How the image is converted; null = color, no dither. Ignored for the default cover.</param>
     /// <param name="defaultCover">Artwork used when <paramref name="imagePath"/> is null.</param>
-    /// <returns>The APU capture plan used for this ROM (see <see cref="ApuCapturePlan.Summary"/>).</returns>
-    public static ApuCapturePlan Build(
+    /// <param name="ramOptions">Player RAM placement overrides; null = automatic.</param>
+    /// <returns>The APU capture plan and RAM layout used for this ROM, for build logs.</returns>
+    public static (ApuCapturePlan Capture, PlayerRamLayout Ram) Build(
         string repoRoot, NsfHeader header, string nsfAbsolutePath, string outputPath, string? imagePath = null,
-        ImageSettings? imageSettings = null, DefaultCover defaultCover = DefaultCover.Nes)
+        ImageSettings? imageSettings = null, DefaultCover defaultCover = DefaultCover.Nes,
+        PlayerRamOptions? ramOptions = null)
     {
         string nesPlayerDir = Path.Combine(repoRoot, "nes_player");
         long nsfDataLength = new FileInfo(nsfAbsolutePath).Length - NsfHeader.HeaderSize;
@@ -30,16 +32,18 @@ public static class Mapper31RomBuilder
         }
         const bool hasImage = true;
 
-        ApuCapturePlan capture = PlanApuCapture(header, nsfAbsolutePath);
+        byte[] data = File.ReadAllBytes(nsfAbsolutePath)[NsfHeader.HeaderSize..];
+        (ApuCapturePlan capture, PlayerRamLayout ram) = Plan(header, data, ramOptions ?? PlayerRamOptions.Auto);
         string dataPath = Path.Combine(nesPlayerDir, "core", "nsf_data.bin");
         File.WriteAllBytes(dataPath, capture.Data);
 
         string songInc = SongIncGenerator.Generate(
-            header, nsfAbsolutePath, nsfDataLength, hasImage, (capture, dataPath));
+            header, nsfAbsolutePath, nsfDataLength, hasImage, (capture, dataPath), ram);
         File.WriteAllText(Path.Combine(nesPlayerDir, "core", "song.inc"), songInc);
 
         int pad = SongIncGenerator.PadLength(header.LoadAddress);
-        string cfg = Mapper31CfgGenerator.Generate(pad, nsfDataLength, hasImage, capture, SongText.HasTrackTitles(header));
+        string cfg = Mapper31CfgGenerator.Generate(
+            pad, nsfDataLength, hasImage, capture, SongText.HasTrackTitles(header), ram);
         File.WriteAllText(Path.Combine(nesPlayerDir, "mappers", "mapper31.cfg"), cfg);
 
         ImageIncGenerator.Sources image = ImageIncGenerator.Generate(imagePath, imageSettings);
@@ -71,34 +75,45 @@ public static class Mapper31RomBuilder
             nesPlayerDir);
 
         File.Copy(Path.Combine(nesPlayerDir, "nes_player.nes"), outputPath, overwrite: true);
-        return capture;
+        return (capture, ram);
     }
 
     /// <summary>
-    /// Traces the NSF and patches its APU stores, then re-traces the patched
-    /// data and falls back to the untouched NSF if the APU would hear anything
-    /// different.
+    /// Traces the NSF, places the player RAM block (shadow + RAMCODE/BSS +
+    /// APU shims) where the song doesn't use RAM, and patches the APU stores
+    /// to the shims. Without room for the shims, the block shrinks to the
+    /// fixed part and capture is off. The patched data is re-traced and
+    /// dropped for the untouched NSF if the APU would hear anything different.
     /// </summary>
-    private static ApuCapturePlan PlanApuCapture(NsfHeader header, string nsfAbsolutePath)
+    /// <param name="data">The NSF file's bytes past its 128-byte header.</param>
+    public static (ApuCapturePlan Capture, PlayerRamLayout Ram) Plan(
+        NsfHeader header, byte[] data, PlayerRamOptions options,
+        int framesPerSong = ApuWritePatcher.DefaultFramesPerSong, int verifyFrames = 60 * 60)
     {
-        const int verifyFrames = 60 * 60;
+        var tracer = new NsfTracer(header, data);
+        tracer.TraceAllSongs(framesPerSong);
+        ApuPatchSites sites = ApuWritePatcher.FindSites(tracer);
 
-        byte[] data = File.ReadAllBytes(nsfAbsolutePath)[NsfHeader.HeaderSize..];
-        ApuCapturePlan plan = ApuWritePatcher.Plan(header, data);
-        if (ApuWritePatcher.Verify(header, data, plan, verifyFrames) is { } mismatch)
+        const int fixedSize = Mapper31CfgGenerator.FixedRamSize;
+        PlayerRamLayout? ram = sites.ShimKeys.Count > 0
+            ? PlayerRamAllocator.TryAllocate(tracer, fixedSize + sites.ShimRamSize, options)
+            : null;
+        if (ram is null)
         {
-            return new ApuCapturePlan
-            {
-                Data = data,
-                Enabled = false,
-                ShimRamStart = 0,
-                Shims = [],
-                PatchedSites = 0,
-                UnpatchedSites = 0,
-                Notes = [$"patched code failed verification ({mismatch})"],
-            };
+            ram = PlayerRamAllocator.Allocate(tracer, fixedSize, options);
+            IReadOnlyList<string> notes = sites.ShimKeys.Count > 0
+                ? [.. sites.Notes, $"no room for {sites.ShimRamSize} bytes of APU shims next to the player RAM."]
+                : sites.Notes;
+            return (ApuWritePatcher.Disabled(data, notes, sites.Unpatched), ram);
         }
 
-        return plan;
+        ApuCapturePlan plan = ApuWritePatcher.Plan(
+            header, data, sites, shadowAddress: ram.RamBase, shimStart: (ushort)(ram.RamBase + fixedSize));
+        if (ApuWritePatcher.Verify(header, data, plan, verifyFrames) is { } mismatch)
+        {
+            plan = ApuWritePatcher.Disabled(data, [$"patched code failed verification ({mismatch})"]);
+        }
+
+        return (plan, ram);
     }
 }

@@ -6,9 +6,10 @@
 .include "../res/image.inc"
 .include "ppu_regs.inc"
 
-.importzp str_ptr_lo, str_ptr_hi, nt_lo, nt_hi, image_row
-.importzp attr_block_row, attr_block_col, attr_screen_row, attr_screen_col
-.importzp attr_lo, attr_quadrant, attr_byte
+.importzp str_ptr_lo, str_ptr_hi, nt_lo, nt_hi
+.import image_row
+.import attr_block_row, attr_block_col, attr_screen_row, attr_screen_col
+.import attr_lo, attr_quadrant, attr_byte
 .importzp NSF_IMAGE_BANK, NSF_IMAGE_SPR_BANK
 .import nsf_bankswitch_init
 .import screen_ctrl
@@ -582,7 +583,9 @@ attr_shift_done:
     inc attr_block_col
     lda attr_block_col
     cmp #8
-    bne attr_block_col_loop
+    beq attr_block_col_done    ; out of bne range, same trick as below
+    jmp attr_block_col_loop
+attr_block_col_done:
 
     inc attr_block_row
     lda attr_block_row

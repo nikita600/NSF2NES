@@ -20,6 +20,9 @@ namespace NSF2NES.Core;
 /// </summary>
 public static class Mapper69CfgGenerator
 {
+    /// <summary>Player RAM block (BSS). ld65 fails the build if it outgrows this.</summary>
+    public const int RamSize = 0x20;
+
     public readonly record struct BankLayout
     {
         public const int BankSize = 0x2000; // 8KB - FME-7 PRG bank granularity.
@@ -69,8 +72,10 @@ public static class Mapper69CfgGenerator
 
     /// <param name="pad">Load-address padding - see <see cref="SongIncGenerator.PadLength"/>.</param>
     /// <param name="nsfDataLength">Length of the NSF file's data past its 128-byte header.</param>
-    public static string Generate(int pad, long nsfDataLength)
+    /// <param name="ram">Player RAM placement; null = <see cref="PlayerRamLayout.Default"/>.</param>
+    public static string Generate(int pad, long nsfDataLength, PlayerRamLayout? ram = null)
     {
+        ram ??= PlayerRamLayout.Default(RamSize);
         BankLayout layout = BankLayout.Compute(pad, nsfDataLength);
         int prgDataSize = (layout.TotalBanks - 1) * BankLayout.BankSize;
 
@@ -95,16 +100,11 @@ public static class Mapper69CfgGenerator
         sb.AppendLine("# driver and rounding up to a whole number of 16KB iNES PRG-ROM units.");
         sb.AppendLine();
         sb.AppendLine("MEMORY {");
-        sb.AppendLine("    # Call-scoped scratch only (never read back after an NSF_INIT_ADDR/");
-        sb.AppendLine("    # NSF_PLAY_ADDR call) - see the RAM area below for the player's own");
-        sb.AppendLine("    # persistent state, which does NOT live in zero page.");
-        sb.AppendLine("    ZP:     start = $0000, size = $0020, type = rw, file = \"\";");
-        sb.AppendLine("    # General RAM, not zero page: current_song and the rest of the player's own");
-        sb.AppendLine("    # persistent state (mappers/mapper69_main.s) - must survive across");
-        sb.AppendLine("    # NSF_INIT_ADDR/NSF_PLAY_ADDR calls, and zero page turned out not to be safe");
-        sb.AppendLine("    # for that (confirmed on a real 5B NSF - see mapper69_main.s's own");
-        sb.AppendLine("    # header comment on the BSS segment for the full story).");
-        sb.AppendLine("    RAM:    start = $0200, size = $0010, type = rw, file = \"\";");
+        sb.AppendLine("    # Zero-page pointers only, scratch set before each use. Both areas are");
+        sb.AppendLine("    # placed where the song doesn't use RAM - see NSF2NES.Core/PlayerRam.cs.");
+        sb.AppendLine($"    ZP:     start = ${ram.ZpBase:X4}, size = ${PlayerRamLayout.ZpSize:X4}, type = rw, file = \"\";");
+        sb.AppendLine("    # The player's own state (mappers/mapper69_main.s, BSS).");
+        sb.AppendLine($"    RAM:    start = ${ram.RamBase:X4}, size = ${RamSize:X4}, type = rw, file = \"\";");
         sb.AppendLine("    HEADER: start = $0000, size = $0010, file = %O, fill = yes;");
         sb.AppendLine($"    PRG:    start = $8000, size = ${prgDataSize:X}, file = %O, fill = yes;");
         sb.AppendLine("    LAST:   start = $E000, size = $2000, file = %O, fill = yes;");

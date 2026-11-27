@@ -43,9 +43,7 @@ HEADER_ROW  = 2
 
 .assert IMAGE_SPR_CHR_PAGES <= 4, error, "image sprite tiles overlap the scope font copy"
 
-; In RAMCODE's RAM page, not zero page: the NSF may use any zero page byte,
-; but never this page (ApuWritePatcher disables capture, and with it this
-; screen, if the trace sees it touched).
+; In the player RAM block, which the song doesn't touch (see core/main.s).
 .segment "BSS"
 ; Current PPUCTRL screen bits: 0 = main screen, SCREEN_SCOPE = scope.
 ; Read by enable_rendering (ppu.s) on every call.

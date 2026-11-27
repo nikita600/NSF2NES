@@ -10,7 +10,7 @@
     <Grid Margin="12" ColumnDefinitions="*,16,400">
 
         <!-- Left: input/output, image settings and preview, convert + log -->
-        <Grid Grid.Column="0" RowDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto,110">
+        <Grid Grid.Column="0" RowDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto,Auto,110">
 
             <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto">
                 <TextBlock Grid.Row="0" Grid.Column="0" Text="Input NSF:" VerticalAlignment="Center" Margin="0,0,8,4" />
@@ -99,12 +99,21 @@
                 </StackPanel>
             </Grid>
 
-            <StackPanel Grid.Row="6" Orientation="Horizontal" Margin="0,12,0,8" Spacing="8">
+            <WrapPanel Grid.Row="6" Margin="0,12,0,0" Orientation="Horizontal">
+                <TextBlock Text="Player RAM:" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBox x:Name="RamBaseBox" Width="80" Margin="0,0,16,0" PlaceholderText="auto"
+                         ToolTip.Tip="Address of the player's RAM block, $0100-$07FF. Empty: picked from RAM the song doesn't use." />
+                <TextBlock Text="Zero page:" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBox x:Name="ZpBaseBox" Width="80" PlaceholderText="auto"
+                         ToolTip.Tip="Address of the player's 4 zero-page bytes, $00-$FC. Empty: picked from bytes the song never reads." />
+            </WrapPanel>
+
+            <StackPanel Grid.Row="7" Orientation="Horizontal" Margin="0,12,0,8" Spacing="8">
                 <Button x:Name="ConvertButton" Content="Convert" FontWeight="Bold" Padding="16,6" />
                 <TextBlock x:Name="StatusText" VerticalAlignment="Center" Opacity="0.7" />
             </StackPanel>
 
-            <TextBox Grid.Row="7" x:Name="LogBox"
+            <TextBox Grid.Row="8" x:Name="LogBox"
                      IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
                      FontFamily="Consolas,Menlo,monospace"
                      VerticalContentAlignment="Top"

@@ -97,7 +97,7 @@ public class Mapper31CfgGeneratorTests
         // not from whatever ROM bank is currently in slot 7 - see README.md.
         string cfg = Mapper31CfgGenerator.Generate(pad: 0, nsfDataLength: 40000, hasImage: false);
 
-        Assert.Contains("RAM:    start = $0200, size = $00E0, type = rw, file = \"\";", cfg);
+        Assert.Contains("RAM:    start = $0220, size = $0070, type = rw, file = \"\";", cfg);
         Assert.Contains("RAMCODE:  load = LAST, run = RAM,        type = rw, define = yes;", cfg);
     }
 

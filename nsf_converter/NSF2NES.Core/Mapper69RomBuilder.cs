@@ -8,8 +8,11 @@ namespace NSF2NES.Core;
 /// </summary>
 public static class Mapper69RomBuilder
 {
-    public static void Build(
-        string repoRoot, NsfHeader header, string nsfAbsolutePath, string outputPath)
+    /// <param name="ramOptions">Player RAM placement overrides; null = automatic.</param>
+    /// <returns>The player RAM layout used for this ROM, for build logs.</returns>
+    public static PlayerRamLayout Build(
+        string repoRoot, NsfHeader header, string nsfAbsolutePath, string outputPath,
+        PlayerRamOptions? ramOptions = null)
     {
         string nesPlayerDir = Path.Combine(repoRoot, "nes_player");
         long nsfDataLength = new FileInfo(nsfAbsolutePath).Length - NsfHeader.HeaderSize;
@@ -17,8 +20,17 @@ public static class Mapper69RomBuilder
         string songInc = Mapper69SongIncGenerator.Generate(header, nsfAbsolutePath, nsfDataLength);
         File.WriteAllText(Path.Combine(nesPlayerDir, "mappers", "mapper69_song.inc"), songInc);
 
+        // The tracer models Mapper 31's $5FF8-$5FFF banking, which is also the
+        // NSF format's own, so its RAM usage holds for a 5B NSF too (5B
+        // register writes are ignored, they don't touch CPU RAM).
+        byte[] data = File.ReadAllBytes(nsfAbsolutePath)[NsfHeader.HeaderSize..];
+        var tracer = new ApuCapture.NsfTracer(header, data);
+        tracer.TraceAllSongs(ApuCapture.ApuWritePatcher.DefaultFramesPerSong);
+        PlayerRamLayout ram = PlayerRamAllocator.Allocate(
+            tracer, Mapper69CfgGenerator.RamSize, ramOptions ?? PlayerRamOptions.Auto);
+
         int pad = SongIncGenerator.PadLength(header.LoadAddress);
-        string cfg = Mapper69CfgGenerator.Generate(pad, nsfDataLength);
+        string cfg = Mapper69CfgGenerator.Generate(pad, nsfDataLength, ram);
         File.WriteAllText(Path.Combine(nesPlayerDir, "mappers", "mapper69.cfg"), cfg);
 
         // core/ppu.s unconditionally .include's "../res/image.inc" for
@@ -54,5 +66,6 @@ public static class Mapper69RomBuilder
             nesPlayerDir);
 
         File.Copy(Path.Combine(nesPlayerDir, "nes_player.nes"), outputPath, overwrite: true);
+        return ram;
     }
 }

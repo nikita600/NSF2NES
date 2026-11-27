@@ -3,7 +3,7 @@ namespace NSF2NES.Core.ApuCapture;
 /// <summary>
 /// Runs an NSF's Init/Play for every track at build time and records what the
 /// APU write patcher needs: which ROM bytes executed as instructions, which
-/// were read as data, which CPU RAM the song touches, and every APU register
+/// were read as data, which CPU RAM the song reads and writes, and every APU register
 /// write with the instruction that made it.
 /// </summary>
 /// <remarks>
@@ -58,8 +58,13 @@ public sealed class NsfTracer : ICpuBus
     /// <summary>Padded-data offsets read as data (not fetched as code).</summary>
     public bool[] DataRead { get; }
 
-    /// <summary>CPU RAM ($0000-$07FF) addresses the song read or wrote.</summary>
-    public bool[] RamTouched { get; } = new bool[0x800];
+    /// <summary>CPU RAM ($0000-$07FF) addresses the song read (as data or as code).</summary>
+    public bool[] RamRead { get; } = new bool[0x800];
+
+    /// <summary>CPU RAM ($0000-$07FF) addresses the song wrote.</summary>
+    public bool[] RamWritten { get; } = new bool[0x800];
+
+    public bool RamTouched(int address) => RamRead[address] || RamWritten[address];
 
     /// <summary>
     /// APU register writes, keyed by where the writing instruction lives: a
@@ -171,11 +176,7 @@ public sealed class NsfTracer : ICpuBus
         if (address < 0x2000)
         {
             int ramAddr = address & 0x07FF;
-            if (!fetch)
-            {
-                RamTouched[ramAddr] = true;
-            }
-
+            RamRead[ramAddr] = true;
             return _ram[ramAddr];
         }
 
@@ -212,7 +213,7 @@ public sealed class NsfTracer : ICpuBus
     {
         if (address < 0x2000)
         {
-            RamTouched[address & 0x07FF] = true;
+            RamWritten[address & 0x07FF] = true;
             _ram[address & 0x07FF] = value;
         }
         else if (address is >= ApuFirst and <= ApuLast)
