@@ -7,6 +7,12 @@ The C# converter parses the NSF, picks a target mapper, generates `ca65` sources
 a linker config, and builds the `.nes` with `cc65`. The player itself is 6502 assembly
 in `nes_player/`.
 
+## Motivation
+
+The stock firmware of the original EverDrive N8 cartridge can't play NSF files.
+This project turns them into regular `.nes` ROMs, so you can listen to NSF music on
+that older hardware.
+
 ## Usage
 
 ```
@@ -22,18 +28,29 @@ nsf2nes "song.nsf" --image logo.png --image-dither fs --image-dither-strength 0.
 nsf2nes "song.nsf" --track-titles titles.txt  # text file, line N = title of track N
 ```
 
-From source: `dotnet run --project nsf_converter/NSF2NES.Cli -- <args>`.
+There is also a GUI: one NSF at a time, with live image and player-screen previews,
+editable title/artist/copyright and per-track titles.
 
-GUI: `dotnet run --project nsf_converter/NSF2NES.Gui` — one NSF at a time, with live image
-and player-screen previews, editable title/artist/copyright and per-track titles.
+## Controls
 
-Controls: Left/Right — previous/next track, Start — play/stop, Select — oscilloscope
-screen (Mapper 31 only).
+| Button | Action                                 |
+|--------|----------------------------------------|
+| Left   | Previous track                         |
+| Right  | Next track                             |
+| Start  | Play / stop                            |
+| Select | Oscilloscope screen (Mapper 31 only)   |
 
-## Setup
+## Building
 
 Download the cc65 Windows snapshot (https://sourceforge.net/projects/cc65/files/) and
 extract it so that `cc65/bin/ca65.exe` sits at the repo root. The folder is gitignored.
+
+Run from source:
+
+```
+dotnet run --project nsf_converter/NSF2NES.Cli -- <args>   # CLI
+dotnet run --project nsf_converter/NSF2NES.Gui             # GUI
+```
 
 ## Supported mappers
 
