@@ -7,15 +7,16 @@ if (cliArgs.Length > 0 && cliArgs[0] == "convert")
     cliArgs = cliArgs[1..];
 }
 
-// Image flags (--image, --image-gray, --image-tint, --image-dither, --image-dither-strength;
+// Image flags (--image, --cover, --image-gray, --image-tint, --image-dither, --image-dither-strength;
 // see NSF2NES.Core/ImageIncGenerator.cs). Pulled out before the rest of argument
 // parsing below so they can appear anywhere and don't interfere with the
 // single/-o/batch/drop forms.
 var remainingArgs = new List<string>(cliArgs);
-string? imagePath, ditherArg, strengthArg, tintArg;
+string? imagePath, coverArg, ditherArg, strengthArg, tintArg;
 try
 {
     imagePath = TakeFlagValue(remainingArgs, "--image");
+    coverArg = TakeFlagValue(remainingArgs, "--cover");
     ditherArg = TakeFlagValue(remainingArgs, "--image-dither");
     strengthArg = TakeFlagValue(remainingArgs, "--image-dither-strength");
     tintArg = TakeFlagValue(remainingArgs, "--image-tint");
@@ -23,6 +24,13 @@ try
 catch (ArgumentException ex)
 {
     Console.Error.WriteLine(ex.Message);
+    return 1;
+}
+
+DefaultCover cover = DefaultCover.Nes;
+if (coverArg is not null && (!Enum.TryParse(coverArg, ignoreCase: true, out cover) || !Enum.IsDefined(cover)))
+{
+    Console.Error.WriteLine($"Unknown --cover '{coverArg}' (expected nes, famicom or dendy).");
     return 1;
 }
 
@@ -58,7 +66,7 @@ if (strengthArg is not null
 var imageSettings = new ImageSettings(imageGray, dither, ditherStrength, tintHues);
 cliArgs = remainingArgs.ToArray();
 
-int exitCode = Run(cliArgs, imagePath, imageSettings);
+int exitCode = Run(cliArgs, imagePath, imageSettings, cover);
 
 // Dropping a file/folder onto the exe launches it attached to a real
 // console that closes the instant Main returns, so output/errors flash by
@@ -81,7 +89,7 @@ if (!Console.IsInputRedirected && !Console.IsOutputRedirected)
 
 return exitCode;
 
-static int Run(string[] cliArgs, string? imagePath, ImageSettings imageSettings)
+static int Run(string[] cliArgs, string? imagePath, ImageSettings imageSettings, DefaultCover cover)
 {
     if (cliArgs.Length == 0)
     {
@@ -109,14 +117,14 @@ static int Run(string[] cliArgs, string? imagePath, ImageSettings imageSettings)
             return 1;
         }
 
-        return ConvertOne(cliArgs[0], cliArgs[2], repoRoot, imagePath, imageSettings) ? 0 : 1;
+        return ConvertOne(cliArgs[0], cliArgs[2], repoRoot, imagePath, imageSettings, cover) ? 0 : 1;
     }
 
     // Batch mode: <input folder> <output folder> - every .nsf in the input
     // folder becomes a same-named .nes in the output folder.
     if (cliArgs.Length == 2 && Directory.Exists(cliArgs[0]))
     {
-        return RunBatch(cliArgs[0], cliArgs[1], repoRoot, imagePath, imageSettings) ? 0 : 1;
+        return RunBatch(cliArgs[0], cliArgs[1], repoRoot, imagePath, imageSettings, cover) ? 0 : 1;
     }
 
     // One or more dropped/passed .nsf files: convert each next to itself.
@@ -132,13 +140,13 @@ static int Run(string[] cliArgs, string? imagePath, ImageSettings imageSettings)
         }
 
         string outputPath = Path.ChangeExtension(inputPath, ".nes");
-        allOk &= ConvertOne(inputPath, outputPath, repoRoot, imagePath, imageSettings);
+        allOk &= ConvertOne(inputPath, outputPath, repoRoot, imagePath, imageSettings, cover);
     }
 
     return allOk ? 0 : 1;
 }
 
-static bool RunBatch(string inputDir, string outputDir, string repoRoot, string? imagePath, ImageSettings imageSettings)
+static bool RunBatch(string inputDir, string outputDir, string repoRoot, string? imagePath, ImageSettings imageSettings, DefaultCover cover)
 {
     string[] files = Directory.GetFiles(inputDir, "*.nsf", SearchOption.TopDirectoryOnly);
     if (files.Length == 0)
@@ -154,7 +162,7 @@ static bool RunBatch(string inputDir, string outputDir, string repoRoot, string?
     foreach (string inputPath in files)
     {
         string outputPath = Path.Combine(outputDir, Path.GetFileNameWithoutExtension(inputPath) + ".nes");
-        if (!ConvertOne(inputPath, outputPath, repoRoot, imagePath, imageSettings))
+        if (!ConvertOne(inputPath, outputPath, repoRoot, imagePath, imageSettings, cover))
         {
             failed++;
         }
@@ -164,7 +172,7 @@ static bool RunBatch(string inputDir, string outputDir, string repoRoot, string?
     return failed == 0;
 }
 
-static bool ConvertOne(string inputPath, string outputPath, string repoRoot, string? imagePath, ImageSettings imageSettings)
+static bool ConvertOne(string inputPath, string outputPath, string repoRoot, string? imagePath, ImageSettings imageSettings, DefaultCover cover)
 {
     byte[] data;
     try
@@ -211,7 +219,7 @@ static bool ConvertOne(string inputPath, string outputPath, string repoRoot, str
         switch (mapper)
         {
             case TargetMapper.Mapper31Nsf:
-                var capture = Mapper31RomBuilder.Build(repoRoot, header, Path.GetFullPath(inputPath), outputPath, imagePath, imageSettings);
+                var capture = Mapper31RomBuilder.Build(repoRoot, header, Path.GetFullPath(inputPath), outputPath, imagePath, imageSettings, defaultCover: cover);
                 Console.WriteLine(capture.Summary);
                 break;
             case TargetMapper.Mapper69Sunsoft5B:
@@ -248,6 +256,7 @@ static void PrintUsage()
     Console.Error.WriteLine("  nsf2nes <input folder> <output folder>  Convert every .nsf in a folder");
     Console.Error.WriteLine();
     Console.Error.WriteLine("  --image <picture.png>  Optional 128x128 PNG shown on the on-screen menu");
+    Console.Error.WriteLine("  --cover <style>        Artwork without --image: nes | famicom | dendy (default nes)");
     Console.Error.WriteLine("  --image-gray           Convert the image in grayscale (keeps more detail)");
     Console.Error.WriteLine("  --image-tint <1-3>     Like --image-gray, but in ramps of 1-3 hues picked from the image");
     Console.Error.WriteLine("  --image-dither <mode>  none | fs (Floyd-Steinberg) | ordered (default: ordered with");

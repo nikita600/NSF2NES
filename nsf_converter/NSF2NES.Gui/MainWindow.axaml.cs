@@ -54,6 +54,7 @@ public partial class MainWindow : Window
         CopyrightBox.TextChanged += (_, _) => UpdatePlayerScreen();
         TextAlignBox.SelectionChanged += (_, _) => UpdatePlayerScreen();
         ImagePathBox.TextChanged += (_, _) => ScheduleImageRender();
+        DefaultCoverBox.SelectionChanged += (_, _) => ScheduleImageRender();
         ImageModeBox.SelectionChanged += (_, _) => ScheduleImageRender();
         ImageDitherBox.SelectionChanged += (_, _) => ScheduleImageRender();
         ImageStrengthSlider.PropertyChanged += (_, e) =>
@@ -77,7 +78,7 @@ public partial class MainWindow : Window
         AddHandler(DragDrop.DropEvent, OnDrop);
 
         OnNsfPathChanged();
-        ShowImageResult(null, "No image selected.");
+        ScheduleImageRender();
     }
 
     // Mode tags: 0 = color, -1 = grayscale, 1-3 = tint hues. Leaving color
@@ -117,6 +118,9 @@ public partial class MainWindow : Window
         TintHues: Math.Max(0, ModeTag()));
 
     private TextAlign ReadTextAlign() => (TextAlign)Math.Max(0, TextAlignBox.SelectedIndex);
+
+    // Item order matches the DefaultCover enum.
+    private DefaultCover ReadDefaultCover() => (DefaultCover)Math.Max(0, DefaultCoverBox.SelectedIndex);
 
     // The NSF header's song info with the user's edits from the text boxes.
     private NsfHeader? EditedHeader() => _header is null ? null : _header with
@@ -273,11 +277,20 @@ public partial class MainWindow : Window
     {
         int version = ++_imageVersion;
         string? imagePath = NonEmpty(ImagePathBox.Text);
+        ImageSettings settings = ReadImageSettings();
+        string? doneMessage = null;
 
+        // No image: preview the default cover the ROM builder falls back to.
         if (imagePath is null)
         {
-            ShowImageResult(null, "No image selected.");
-            return;
+            if (_repoRoot is null)
+            {
+                ShowImageResult(null, "No image selected.");
+                return;
+            }
+            imagePath = ImageIncGenerator.DefaultCoverPath(_repoRoot, ReadDefaultCover());
+            settings = ImageSettings.Color;
+            doneMessage = "No image selected, using the default cover.";
         }
         if (!File.Exists(imagePath))
         {
@@ -285,7 +298,6 @@ public partial class MainWindow : Window
             return;
         }
 
-        ImageSettings settings = ReadImageSettings();
         ImageStatusText.Text = "Rendering…";
 
         try
@@ -294,7 +306,7 @@ public partial class MainWindow : Window
                 Png2Chr.Converter.Run(ImageIncGenerator.BuildOptions(imagePath, settings)));
             if (version == _imageVersion)
             {
-                ShowImageResult(result, null);
+                ShowImageResult(result, doneMessage);
             }
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException)
@@ -404,7 +416,7 @@ public partial class MainWindow : Window
 
         string? imagePath = NonEmpty(ImagePathBox.Text);
         ImageSettings imageSettings = ReadImageSettings();
-        SongInfo songInfo = new(TitleBox.Text ?? "", ArtistBox.Text ?? "", CopyrightBox.Text ?? "", ReadTextAlign());
+        SongInfo songInfo = new(TitleBox.Text ?? "", ArtistBox.Text ?? "", CopyrightBox.Text ?? "", ReadTextAlign(), ReadDefaultCover());
         string repoRoot = _repoRoot;
 
         _isConverting = true;
@@ -420,7 +432,7 @@ public partial class MainWindow : Window
         _isConverting = false;
     }
 
-    private readonly record struct SongInfo(string Title, string Artist, string Copyright, TextAlign Align);
+    private readonly record struct SongInfo(string Title, string Artist, string Copyright, TextAlign Align, DefaultCover Cover);
 
     private bool ConvertOne(
         string inputPath, string outputPath, string repoRoot, string? imagePath, ImageSettings imageSettings, SongInfo songInfo)
@@ -452,7 +464,7 @@ public partial class MainWindow : Window
             {
                 case TargetMapper.Mapper31Nsf:
                     var capture = Mapper31RomBuilder.Build(
-                        repoRoot, header, Path.GetFullPath(inputPath), outputPath, imagePath, imageSettings, songInfo.Align);
+                        repoRoot, header, Path.GetFullPath(inputPath), outputPath, imagePath, imageSettings, songInfo.Align, songInfo.Cover);
                     Log(capture.Summary);
                     break;
                 case TargetMapper.Mapper69Sunsoft5B:

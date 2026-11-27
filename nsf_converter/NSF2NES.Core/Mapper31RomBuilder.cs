@@ -12,19 +12,25 @@ public static class Mapper31RomBuilder
     /// Optional 128x128 PNG shown centered on the on-screen menu (NSF2NES.Cli
     /// --image) - converted via NSF2NES.Png2Chr/ImageIncGenerator.cs, stored in
     /// its own reserved ROM bank (see Mapper31CfgGenerator.Generate hasImage).
-    /// Null skips the image entirely (upload_image, core/ppu.s, becomes a
-    /// no-op, and no bank is reserved for it).
+    /// Null uses <paramref name="defaultCover"/>.
     /// </param>
-    /// <param name="imageSettings">How the image is converted; null = color, no dither.</param>
+    /// <param name="imageSettings">How the image is converted; null = color, no dither. Ignored for the default cover.</param>
     /// <param name="textAlign">Alignment of the song name/artist/copyright lines (see <see cref="SongText"/>).</param>
+    /// <param name="defaultCover">Artwork used when <paramref name="imagePath"/> is null.</param>
     /// <returns>The APU capture plan used for this ROM (see <see cref="ApuCapturePlan.Summary"/>).</returns>
     public static ApuCapturePlan Build(
         string repoRoot, NsfHeader header, string nsfAbsolutePath, string outputPath, string? imagePath = null,
-        ImageSettings? imageSettings = null, TextAlign textAlign = TextAlign.Left)
+        ImageSettings? imageSettings = null, TextAlign textAlign = TextAlign.Left,
+        DefaultCover defaultCover = DefaultCover.Nes)
     {
         string nesPlayerDir = Path.Combine(repoRoot, "nes_player");
         long nsfDataLength = new FileInfo(nsfAbsolutePath).Length - NsfHeader.HeaderSize;
-        bool hasImage = imagePath is not null;
+        if (imagePath is null)
+        {
+            imagePath = ImageIncGenerator.DefaultCoverPath(repoRoot, defaultCover);
+            imageSettings = ImageSettings.Color;
+        }
+        const bool hasImage = true;
 
         ApuCapturePlan capture = PlanApuCapture(header, nsfAbsolutePath);
         string dataPath = Path.Combine(nesPlayerDir, "core", "nsf_data.bin");

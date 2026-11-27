@@ -13,7 +13,8 @@ in `nes_player/`.
 nsf2nes "song.nsf" [more.nsf ...]      # output next to input (drag-and-drop works)
 nsf2nes "song.nsf" -o output.nes
 nsf2nes <input folder> <output folder>
-nsf2nes "song.nsf" --image logo.png    # optional 128x128 menu artwork
+nsf2nes "song.nsf" --image logo.png    # 128x128 menu artwork (default: a cartridge, see --cover)
+nsf2nes "song.nsf" --cover famicom     # default artwork without --image: nes | famicom | dendy
 nsf2nes "song.nsf" --image logo.png --image-gray   # grayscale artwork, keeps more detail
 nsf2nes "song.nsf" --image logo.png --image-tint 1 # same detail in a ramp of the dominant hue (2-3: more hues)
 nsf2nes "song.nsf" --image logo.png --image-dither fs --image-dither-strength 0.8
