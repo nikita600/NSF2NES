@@ -76,6 +76,9 @@ public sealed class NsfTracer : ICpuBus
     /// <summary>Problems hit while tracing (unsupported opcode, runaway call), one line each.</summary>
     public List<string> Warnings { get; } = [];
 
+    /// <summary>The song switched $F000-$FFFF to another page than it started with; the ROM can't follow that.</summary>
+    public bool RebanksSlot7 { get; private set; }
+
     /// <summary>Called for every APU register write ($4000-$401F) with address and value, for verification.</summary>
     public Action<ushort, byte>? ApuWriteObserver { get; set; }
 
@@ -107,7 +110,7 @@ public sealed class NsfTracer : ICpuBus
 
         for (int i = 0; i < 8; i++)
         {
-            _banks[i] = (_header.UsesBankswitching ? _header.BankswitchInit[i] : i) % _bankCount;
+            _banks[i] = InitialBank(i);
         }
 
         _cpu.S = 0xFD;
@@ -124,6 +127,9 @@ public sealed class NsfTracer : ICpuBus
             }
         }
     }
+
+    private int InitialBank(int slot) =>
+        (_header.UsesBankswitching ? _header.BankswitchInit[slot] : slot) % _bankCount;
 
     private bool Call(ushort address, byte a, byte x, int cap, string what)
     {
@@ -226,6 +232,7 @@ public sealed class NsfTracer : ICpuBus
         else if (address is >= 0x5FF8 and <= 0x5FFF)
         {
             _banks[address - 0x5FF8] = value % _bankCount;
+            RebanksSlot7 |= address == 0x5FFF && _banks[7] != InitialBank(7);
         }
         else if (address is >= 0x6000 and < 0x8000)
         {

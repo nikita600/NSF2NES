@@ -44,6 +44,7 @@
 .include "../core/ppu_regs.inc"
 
 .import disable_rendering, wait_vblank, enable_rendering
+.importzp PPUCTRL_NMI_OFF
 .import upload_font, setup_palette, clear_nametable
 .import init_apu
 .import print_song_info, start_song, handle_track_switch, draw_timer, draw_status
@@ -264,6 +265,11 @@ check_timer_redraw:
     jsr enable_rendering
 redraw_done:
 
+    ; NMI off while Play runs, so it can't be re-entered when Play overruns
+    ; the frame - see core/main.s.
+    lda #PPUCTRL_NMI_OFF
+    sta PPUCTRL
+
     lda player_state
     cmp #PLAYER_PLAYING
     bne skip_play
@@ -298,6 +304,11 @@ timer_second_ticked:
     lda #$01
     sta timer_changed
 timer_tick_done:
+
+    ; PPUSTATUS read: drop a vblank missed while busy, see core/main.s.
+    bit PPUSTATUS
+    lda #(PPUCTRL_NMI_OFF | PPUCTRL_NMI)
+    sta PPUCTRL
 
     pla
     tay

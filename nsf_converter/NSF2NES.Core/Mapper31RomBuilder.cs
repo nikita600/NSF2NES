@@ -114,6 +114,11 @@ public static class Mapper31RomBuilder
             plan = ApuWritePatcher.Disabled(data, [$"patched code failed verification ({mismatch})"]);
         }
 
+        if (tracer.RebanksSlot7)
+        {
+            ram = ram with { Notes = [.. ram.Notes, "Warning: the song rebanks $F000-$FFFF ($5FFF), which is not supported."] };
+        }
+
         return (plan, ram);
     }
 }

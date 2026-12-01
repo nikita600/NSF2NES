@@ -150,6 +150,9 @@ status_stop_label: .byte "STOP ", 0
                                ; pattern table and corrupt them for that
                                ; entire window, not just one frame.
     jsr set_ppu_ctrl
+    ; Written twice: an NMI taken on the first write itself would turn NMI
+    ; back on when it returns (nmi_handler, main.s).
+    jsr set_ppu_ctrl
     jsr init_current_song
     jsr enable_rendering
     rts

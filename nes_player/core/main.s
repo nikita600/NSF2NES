@@ -24,19 +24,11 @@
 ; thousands of times a frame instead occasionally double-fired a track
 ; switch while a button was held. See README.md "How it works".
 ;
-; NSF_INIT_ADDR/NSF_PLAY_ADDR may themselves live inside $F000-$FFFF
-; (verified against a real NSF that does), the same
-; CPU slot our own code and vector table occupy - calling them means
-; temporarily bankswitching that slot away from our own driver bank to the
-; song's own page (see call_nsf_init/call_nsf_play below and README.md
-; "Mapper 31: driver code must live at $F000"). Since NMI now drives Play,
-; nmi_handler doing that swap itself is safe on its own (NMI can't preempt
-; itself), but init_current_song's call to call_nsf_init - triggered from
-; the main loop on a track switch, not from NMI - explicitly disables NMI
-; around it: without that, an NMI firing mid-swap would vector through
-; whatever's currently in that slot (the song's own code, not our handler)
-; and crash, which is exactly what motivated the polling-only design this
-; replaces.
+; Init/Play code and data may live in $F000-$FFFF, the CPU slot our own code
+; and vectors occupy, so both are called with slot 7 switched to the song's
+; page (call_nsf_init/call_nsf_play below). The NMI vector is the song's
+; garbage for that whole time, so NMI is always off across these calls: by
+; handle_track_switch (song.s) around Init, by nmi_handler around Play.
 ;
 ; Switching tracks used to visibly tear/jump for a frame: the redraw
 ; (draw_track_number) forces PPUMASK off right before it writes PPUADDR/
@@ -65,17 +57,12 @@
 ; (song.s) for the vblank-polling approach that avoids it.
 ;
 ; Split by domain across nes_player/core: this file owns the boot sequence,
-; NMI dispatch, and the RAMCODE Init/Play trampoline. The trampoline stays
-; here (rather than its own file) because call_nsf_play's .if
-; NSF_PLAY_NEEDS_REG7_SWAP needs that constant visible at assembly time, not
-; just linked in later - ca65's .if can't evaluate a cross-file .import,
-; only a same-file "=" constant - and NSF_PLAY_NEEDS_REG7_SWAP only exists
-; via song.inc's .include, which in turn can only be .include'd from one
-; file (it also carries the .incbin of the raw NSF - a second .include
-; elsewhere would duplicate that data in the ROM). ppu.s holds PPU/rendering
-; primitives, decimal.s number formatting, input.s controller reading and
-; track-switch input, song.s song/track display and the deferred track
-; switch main_loop calls into.
+; NMI dispatch, and the RAMCODE Init/Play trampoline. song.inc can only be
+; .include'd from one file (it carries the .incbin of the NSF), and ca65's .if
+; can't evaluate a cross-file .import, so code that depends on its constants
+; lives here. ppu.s holds PPU/rendering primitives, decimal.s number
+; formatting, input.s controller reading and track-switch input, song.s
+; song/track display and the deferred track switch main_loop calls into.
 
 .include "../mappers/mapper31.inc"
 .include "song.inc"
@@ -83,7 +70,8 @@
 
 .import __RAMCODE_LOAD__, __RAMCODE_RUN__, __RAMCODE_SIZE__
 
-.import disable_rendering, wait_vblank, enable_rendering
+.import disable_rendering, wait_vblank, enable_rendering, show_rendering
+.importzp PPUCTRL_NMI_OFF
 .import upload_font, setup_palette, clear_nametable, upload_image
 .import init_apu
 .import print_song_info, start_song, handle_track_switch, draw_timer, draw_status
@@ -124,7 +112,7 @@ PLAYER_PLAYING = 1
 ; line - computed here, not in song.s, because it depends on NSF_TOTAL_SONGS
 ; (a same-file "=" constant only here, where song.inc above is .include'd;
 ; song.s only ever sees it via .importzp, and ca65's .if can't evaluate a
-; cross-file import - same restriction as NSF_PLAY_NEEDS_REG7_SWAP above).
+; cross-file import).
 ;
 ; print_decimal (decimal.s) always emits exactly 2 digits for 0-99
 ; (zero-padded) and 3 for 100-255, so - unlike a naive "count digits of the
@@ -340,7 +328,7 @@ loop:
 ;
 ; Controller reading and Left/Right/Start edge-detection live here, not in
 ; main_loop, and run once per real vblank, atomically (nothing else
-; touches controller_state/controller_prev, and NMI can't preempt itself):
+; touches controller_state/controller_prev, and nmi_handler never nests):
 ; an earlier version had main_loop free-running (not vblank-gated) and
 ; reading the controller thousands of times a frame, calling
 ; next_track/prev_track itself - confirmed to occasionally fire
@@ -402,13 +390,13 @@ loop:
     ; spent, and PPUDATA writes past that point corrupt the picture instead
     ; of just tearing. draw_status/draw_timer each force PPUMASK off via
     ; set_vram_addr (ppu.s, through ppu_goto) to make their own writes safe,
-    ; so enable_rendering has to run right after each to restore it -
-    ; nmi_handler doesn't touch PPUMASK anywhere else, so leaving it off
-    ; would blank the screen for good.
+    ; so show_rendering has to run after them to restore it - nmi_handler
+    ; doesn't touch PPUMASK anywhere else, so leaving it off would blank the
+    ; screen for good.
     ;
     ; On the oscilloscope screen (scope.s) its strips are drawn here instead,
     ; same reasoning, and the main screen's status/timer flags are left
-    ; pending until it's shown again. enable_rendering then runs every frame,
+    ; pending until it's shown again. show_rendering then runs every frame,
     ; also when nothing was drawn, so a Select toggle (set after Play, below)
     ; takes effect here, at the start of a frame, without tearing.
     lda screen_ctrl
@@ -431,7 +419,16 @@ check_timer_redraw:
     sta timer_changed
     jsr draw_timer
 redraw_done:
-    jsr enable_rendering
+    jsr show_rendering
+
+    ; NMI off for the rest of the handler: slot 7 holds the song's page during
+    ; Play, so a nested NMI (Play overrunning the frame) would vector into the
+    ; song's bytes. The PPUCTRL value is kept on the stack so the re-enable at
+    ; the end can't change the screen mid-frame (Select toggles screen_ctrl).
+    lda #PPUCTRL_NMI_OFF
+    ora screen_ctrl
+    pha
+    sta PPUCTRL
 
     ; Only run the song's own Play routine while actually playing - at boot
     ; (PLAYER_STOPPED) NSF_INIT_ADDR has never been called for any song yet,
@@ -498,6 +495,13 @@ timer_second_ticked:
     lda #$01
     sta timer_changed
 timer_tick_done:
+
+    ; NMI back on. Reading PPUSTATUS first drops a vblank that began while we
+    ; were busy, which would otherwise fire right here: that frame is skipped.
+    pla
+    ora #PPUCTRL_NMI
+    bit PPUSTATUS
+    sta PPUCTRL
 
     pla
     tay
@@ -644,24 +648,16 @@ check_select_button:
 .endproc
 
 ; Calls NSF_PLAY_ADDR (no arguments, per the NSF spec's Play calling
-; convention). Only pre-swaps register 7 to NSF_REG7_SONG when Play's own
-; entry point needs it (NSF_PLAY_NEEDS_REG7_SWAP, see SongIncGenerator.cs) -
-; otherwise register 7 is left exactly as the song's own code last set it,
-; the same "native passthrough" dynamic bankswitching registers 0-6 already
-; get, so a song that dynamically re-banks register 7 between Play calls
-; isn't fought every frame.
-;
-; Not a .proc: ca65's .if can't see a file-scope "=" constant from inside a
-; .proc's nested scope ("Constant expression expected"), so this uses a
-; plain label instead - no local labels here that would need proc scoping
-; anyway.
+; convention) with register 7 on the song's page: even with its entry point
+; below $F000, Play may call code or read tables up there. A song that
+; rebanks register 7 itself isn't supported (the write-only register can't be
+; read back); the converter warns about it.
 .export call_nsf_play
-call_nsf_play:
-.if NSF_PLAY_NEEDS_REG7_SWAP
+.proc call_nsf_play
     lda #NSF_REG7_SONG
     sta $5FFF
-.endif
     jsr NSF_PLAY_ADDR
     lda #NSF_DRIVER_REG7
     sta $5FFF
     rts
+.endproc

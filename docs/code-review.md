@@ -4,11 +4,6 @@ Open issues found in a full pass over the codebase. Ordered by priority. Tests w
 
 ## Critical: player correctness
 
-1. **Slot 7 during Play.** `call_nsf_play` (`nes_player/core/main.s`) swaps register 7 to the song page only when the Play *entry point* is >= $F000 (`NSF_PLAY_NEEDS_REG7_SWAP`, `SongIncGenerator.cs`). A Play routine entered below $F000 can still call code or read tables in $F000-$FFFF, and that range holds the driver at the time. The comment claims the song's own reg 7 value is preserved, but `sta $5FFF` with the driver page after every Play overwrites it. The tracer models slot 7 as the song page, so it does not test what the hardware runs.
-   Fix: always swap. Keep the song's last reg 7 value in player RAM and restore it before each Play.
-
-2. **Nested NMI.** The comments say "NMI can't preempt itself". That is false: NMI is edge-triggered. If Play plus the redraw takes longer than a frame, a second NMI fires while slot 7 holds the song page. The CPU then fetches the NMI vector from the song bank and crashes. Fix: add an in-NMI flag that makes a nested call return at once.
-
 3. **Re-Init does not follow the NSF spec.** On a track switch (`init_current_song`, `core/song.s`), RAM ($0000-$07FF, $6000-$7FFF) is not cleared and $4000-$4013 are not reset. RAM is cleared only at reset. This is the likely cause of "track switching unreliable". Also, `apu_unmute` writes $0F to $4015 *after* Init, which overwrites what Init set there, including the DMC bit.
 
 4. **Player state in zero page, where the song also writes.** `current_song`, `player_state`, the timer and the other player variables sit in ZP (`main.s`), and a comment admits at least one NSF writes there. Mapper 69 keeps the same variables in BSS. If the song touches $0200-$02FF, the patcher only turns APU capture off, and the song silently overwrites the RAMCODE trampoline. Fix: check `RamTouched` against all player-owned RAM. Then fail loudly or move the player state into free RAM.
@@ -33,7 +28,7 @@ Open issues found in a full pass over the codebase. Ordered by priority. Tests w
 ## Medium: comments and docs (against CLAUDE.md)
 
 - Comments are heavy and full of history ("tried and reverted twice", "an earlier version"; 21 such mentions). `main.s` is about 50% comments, `ppu.s` about 40%. Trim them and leave the history to git.
-- Some comments contradict the code: the `main.s` header (NMI redraw) and `call_nsf_play` (see 1).
+- Some comments contradict the code: the `main.s` header (NMI redraw).
 - 18 references to README sections that no longer exist ("Target mapper selection", "How it works", "Mapper 31: driver code must live at $F000", "Toolchain setup").
 - A committed `nes_player/scripts/__pycache__/*.pyc`, and no `__pycache__/` entry in `.gitignore`.
 - 2-line TODO stubs `mapper5/19/24/85.s`: delete them.
@@ -47,4 +42,4 @@ Missing:
 - `ImageIncGenerator`.
 - An end-to-end ca65/ld65 build.
 
-Highest value: run the built ROM in a headless emulator and compare its APU writes with the tracer's. That would catch 1 and 3.
+Highest value: run the built ROM in a headless emulator and compare its APU writes with the tracer's. That would catch 3.
