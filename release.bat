@@ -38,8 +38,7 @@ if exist "%BUILD%" rmdir /s /q "%BUILD%"
 if exist "%ZIP%" del "%ZIP%"
 mkdir "%STAGE%" "%BUILD%" || goto :fail
 
-call :publish NSF2NES.Cli nsf2nes.exe || goto :fail
-call :publish NSF2NES.Gui nsf2nes-gui.exe || goto :fail
+call :publish || goto :fail
 
 rem Tracked files only: nes_player\ also holds generated files with song data.
 git ls-files nes_player/core nes_player/mappers nes_player/res > "%BUILD%\files.txt" || goto :fail
@@ -66,13 +65,13 @@ popd
 if defined INTERACTIVE pause
 exit /b 1
 
-rem The apps find nes_player\ and cc65\ next to the exe (RepoLayout.cs).
+rem The app finds nes_player\ and cc65\ next to the exe (RepoLayout.cs).
 :publish
-dotnet publish nsf_converter\%1 -c Release -r win-x64 --self-contained ^
+dotnet publish nsf_converter\NSF2NES.Gui -c Release -r win-x64 --self-contained ^
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true ^
     -p:EnableCompressionInSingleFile=true -p:PublishTrimmed=true -p:DebugType=none ^
-    -p:Version=%VERSION% -o "%BUILD%\%1" || exit /b 1
-copy /y "%BUILD%\%1\%1.exe" "%STAGE%\%2" >nul
+    -p:Version=%VERSION% -o "%BUILD%" || exit /b 1
+copy /y "%BUILD%\NSF2NES.Gui.exe" "%STAGE%\nsf2nes.exe" >nul
 exit /b %errorlevel%
 
 rem Copies a repo-relative file into the staging folder, keeping its path.

@@ -15,6 +15,7 @@ public static class ProcessRunner
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
+            CreateNoWindow = true, // no console flashes when run from the window
         };
 
         foreach (string arg in argumentList)

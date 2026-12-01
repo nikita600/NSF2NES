@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -23,6 +23,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\NSF2NES.Cli\NSF2NES.Cli.csproj" />
     <ProjectReference Include="..\NSF2NES.Core\NSF2NES.Core.csproj" />
   </ItemGroup>
 

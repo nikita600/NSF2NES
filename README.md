@@ -16,10 +16,14 @@ that older hardware.
 ## Download
 
 Get the Windows x64 zip from [Releases](https://github.com/nikita600/NSF2NES/releases)
-and extract it to a writable folder. Nothing else to install. Run `nsf2nes-gui.exe`,
-or `nsf2nes.exe` from the command line.
+and extract it to a writable folder. Nothing else to install. Run `nsf2nes.exe`.
 
 ## Usage
+
+`nsf2nes.exe` without arguments opens the window: one NSF at a time, with live image
+and player-screen previews, editable title/artist/copyright and per-track titles.
+
+With arguments it works as a command-line tool:
 
 ```
 nsf2nes "song.nsf" [more.nsf ...]      # output next to input (drag-and-drop works)
@@ -41,8 +45,8 @@ bottom if $0200-$07FF is all taken). Set the addresses by hand (CLI flags or the
 GUI's "Player RAM"/"Zero page" fields) if the trace misses some of the song's RAM;
 overlaps the trace does see are reported as warnings.
 
-There is also a GUI: one NSF at a time, with live image and player-screen previews,
-editable title/artist/copyright and per-track titles.
+Interactive terminals don't wait for the app to finish; use `start /wait nsf2nes ...`
+in cmd or `nsf2nes ... | Out-Host` in PowerShell. Batch files wait as usual.
 
 ## Controls
 
@@ -61,8 +65,8 @@ extract it so that `cc65/bin/ca65.exe` sits at the repo root. The folder is giti
 Run from source:
 
 ```
-dotnet run --project nsf_converter/NSF2NES.Cli -- <args>   # CLI
-dotnet run --project nsf_converter/NSF2NES.Gui             # GUI
+dotnet run --project nsf_converter/NSF2NES.Gui             # window
+dotnet run --project nsf_converter/NSF2NES.Gui -- <args>   # command line
 ```
 
 Make a release zip in `publish/`:
@@ -84,7 +88,7 @@ Make a release zip in `publish/`:
 
 ```
 nes_player/      6502 player: core/ (shared), mappers/ (per-mapper HAL), res/ (font, image)
-nsf_converter/   .NET solution: Core, Cli, Gui, Png2Chr, tests
+nsf_converter/   .NET solution: Core, Cli (library), Gui (the app), Png2Chr, tests
 docs/            algorithm notes
 NSF/             local test NSFs (gitignored)
 cc65/            toolchain (gitignored)
