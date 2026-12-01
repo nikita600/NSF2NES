@@ -13,6 +13,12 @@ The stock firmware of the original EverDrive N8 cartridge can't play NSF files.
 This project turns them into regular `.nes` ROMs, so you can listen to NSF music on
 that older hardware.
 
+## Download
+
+Get the Windows x64 zip from [Releases](https://github.com/nikita600/NSF2NES/releases)
+and extract it to a writable folder. Nothing else to install. Run `nsf2nes-gui.exe`,
+or `nsf2nes.exe` from the command line.
+
 ## Usage
 
 ```
@@ -57,6 +63,12 @@ Run from source:
 ```
 dotnet run --project nsf_converter/NSF2NES.Cli -- <args>   # CLI
 dotnet run --project nsf_converter/NSF2NES.Gui             # GUI
+```
+
+Make a release zip in `publish/`:
+
+```
+powershell -ExecutionPolicy Bypass -File release.ps1 -Version 1.0.0
 ```
 
 ## Supported mappers

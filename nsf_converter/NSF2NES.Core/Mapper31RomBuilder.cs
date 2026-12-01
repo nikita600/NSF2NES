@@ -34,11 +34,15 @@ public static class Mapper31RomBuilder
 
         byte[] data = File.ReadAllBytes(nsfAbsolutePath)[NsfHeader.HeaderSize..];
         (ApuCapturePlan capture, PlayerRamLayout ram) = Plan(header, data, ramOptions ?? PlayerRamOptions.Auto);
-        string dataPath = Path.Combine(nesPlayerDir, "core", "nsf_data.bin");
-        File.WriteAllBytes(dataPath, capture.Data);
+        // ca65 can't open absolute paths with non-ASCII characters, so song.inc
+        // only uses paths relative to nes_player/.
+        const string dataPath = "core/nsf_data.bin";
+        const string nsfCopy = "core/input.nsf";
+        File.WriteAllBytes(Path.Combine(nesPlayerDir, dataPath), capture.Data);
+        File.Copy(nsfAbsolutePath, Path.Combine(nesPlayerDir, nsfCopy), overwrite: true);
 
         string songInc = SongIncGenerator.Generate(
-            header, nsfAbsolutePath, nsfDataLength, hasImage, (capture, dataPath), ram);
+            header, nsfCopy, nsfDataLength, hasImage, (capture, dataPath), ram);
         File.WriteAllText(Path.Combine(nesPlayerDir, "core", "song.inc"), songInc);
 
         int pad = SongIncGenerator.PadLength(header.LoadAddress);

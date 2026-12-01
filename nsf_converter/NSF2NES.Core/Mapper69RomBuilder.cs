@@ -17,7 +17,10 @@ public static class Mapper69RomBuilder
         string nesPlayerDir = Path.Combine(repoRoot, "nes_player");
         long nsfDataLength = new FileInfo(nsfAbsolutePath).Length - NsfHeader.HeaderSize;
 
-        string songInc = Mapper69SongIncGenerator.Generate(header, nsfAbsolutePath, nsfDataLength);
+        // Relative path: ca65 can't open absolute paths with non-ASCII characters.
+        const string nsfCopy = "core/input.nsf";
+        File.Copy(nsfAbsolutePath, Path.Combine(nesPlayerDir, nsfCopy), overwrite: true);
+        string songInc = Mapper69SongIncGenerator.Generate(header, nsfCopy, nsfDataLength);
         File.WriteAllText(Path.Combine(nesPlayerDir, "mappers", "mapper69_song.inc"), songInc);
 
         // The tracer models Mapper 31's $5FF8-$5FFF banking, which is also the
