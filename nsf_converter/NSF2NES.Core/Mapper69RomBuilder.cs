@@ -9,10 +9,11 @@ namespace NSF2NES.Core;
 public static class Mapper69RomBuilder
 {
     /// <param name="ramOptions">Player RAM placement overrides; null = automatic.</param>
+    /// <param name="font">Font CHR from <see cref="FontAtlas.Load"/>; null = built-in.</param>
     /// <returns>The player RAM layout used for this ROM, for build logs.</returns>
     public static PlayerRamLayout Build(
         string repoRoot, NsfHeader header, string nsfAbsolutePath, string outputPath,
-        PlayerRamOptions? ramOptions = null)
+        PlayerRamOptions? ramOptions = null, byte[]? font = null)
     {
         string nesPlayerDir = Path.Combine(repoRoot, "nes_player");
         long nsfDataLength = new FileInfo(nsfAbsolutePath).Length - NsfHeader.HeaderSize;
@@ -58,7 +59,7 @@ public static class Mapper69RomBuilder
         }
         ProcessRunner.Run(ca65, ["mappers/mapper69_main.s", "-o", "obj/mapper69_main.o"], nesPlayerDir);
         ProcessRunner.Run(ca65, ["mappers/mapper69_s5b.s", "-o", "obj/mapper69_s5b.o"], nesPlayerDir);
-        ProcessRunner.Run(ca65, ["res/font.s", "-o", "obj/font.o"], nesPlayerDir);
+        ProcessRunner.Run(ca65, [FontAtlas.PrepareSource(nesPlayerDir, font), "-o", "obj/font.o"], nesPlayerDir);
 
         string[] objFiles = [
             .. coreSources.Select(name => $"obj/{name}.o"), "obj/mapper69_main.o", "obj/mapper69_s5b.o", "obj/font.o"

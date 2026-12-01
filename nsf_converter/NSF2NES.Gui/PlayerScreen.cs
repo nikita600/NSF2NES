@@ -10,7 +10,7 @@ namespace NSF2NES.Gui;
 /// song info, STOP status (or the track title, with titles), track counter,
 /// zeroed timer and the optional image.
 /// Layout constants mirror nes_player/core/song.s and main.s (TRACK_COL);
-/// the font is read straight from nes_player/res/font.s so it never drifts.
+/// the built-in font is read straight from nes_player/res/font.s so it never drifts.
 /// </summary>
 internal sealed partial class PlayerScreen
 {
@@ -27,14 +27,14 @@ internal sealed partial class PlayerScreen
     // Background palette 0 (ppu.s setup_palette): backdrop + three grays.
     private static readonly int[] TextPalette = [0x0F, 0x00, 0x10, 0x30];
 
-    private readonly byte[][] _font;
+    private readonly byte[] _font; // CHR, 16 bytes per tile
 
-    private PlayerScreen(byte[][] font) => _font = font;
+    private PlayerScreen(byte[] font) => _font = font;
 
     public static PlayerScreen Load(string repoRoot)
     {
         string path = Path.Combine(repoRoot, "nes_player", "res", "font.s");
-        var tiles = new List<byte[]>();
+        var chr = new List<byte>();
         foreach (string rawLine in File.ReadLines(path))
         {
             int comment = rawLine.IndexOf(';');
@@ -47,20 +47,21 @@ internal sealed partial class PlayerScreen
             byte[] bytes = [.. HexByte().Matches(line).Select(m => Convert.ToByte(m.Groups[1].Value, 16))];
             if (bytes.Length == 16)
             {
-                tiles.Add(bytes);
+                chr.AddRange(bytes);
             }
         }
 
-        if (tiles.Count == 0)
+        if (chr.Count == 0)
         {
             throw new InvalidDataException($"No font tiles found in '{path}'.");
         }
 
-        return new PlayerScreen([.. tiles]);
+        return new PlayerScreen([.. chr]);
     }
 
     /// <param name="track">1-based track to show; null = the NSF's starting track.</param>
-    public Png2Chr.Image Render(NsfHeader? header, Png2Chr.Image? image, int? track = null)
+    /// <param name="font">Custom font CHR (<see cref="FontAtlas.Load"/>); null = built-in.</param>
+    public Png2Chr.Image Render(NsfHeader? header, Png2Chr.Image? image, int? track = null, byte[]? font = null)
     {
         var nt = new byte[Cols * Rows];
 
@@ -90,7 +91,7 @@ internal sealed partial class PlayerScreen
         {
             for (int tx = 0; tx < Cols; tx++)
             {
-                DrawTile(screen, tx * 8, ty * 8, nt[ty * Cols + tx]);
+                DrawTile(screen, font ?? _font, tx * 8, ty * 8, nt[ty * Cols + tx]);
             }
         }
 
@@ -121,19 +122,20 @@ internal sealed partial class PlayerScreen
             }
 
             int c = b is >= (byte)'a' and <= (byte)'z' ? b - 0x20 : b;
-            nt[index++] = c is >= 0x20 and <= 0x5A ? (byte)(c - 0x20) : (byte)0;
+            nt[index++] = c is >= 0x20 and <= 0x5F ? (byte)(c - 0x20) : (byte)0;
         }
     }
 
-    private void DrawTile(Png2Chr.Image screen, int x0, int y0, int tile)
+    private static void DrawTile(Png2Chr.Image screen, byte[] font, int x0, int y0, int tile)
     {
-        byte[]? chr = tile < _font.Length ? _font[tile] : null;
+        int offset = tile * 16;
+        bool known = offset + 16 <= font.Length;
         for (int y = 0; y < 8; y++)
         {
             for (int x = 0; x < 8; x++)
             {
                 int bit = 7 - x;
-                int ci = chr is null ? 0 : ((chr[y] >> bit) & 1) | (((chr[y + 8] >> bit) & 1) << 1);
+                int ci = known ? ((font[offset + y] >> bit) & 1) | (((font[offset + y + 8] >> bit) & 1) << 1) : 0;
                 int[] rgb = Png2Chr.NesPalette.Master[TextPalette[ci]];
                 int i = ((y0 + y) * Width + x0 + x) * 3;
                 screen.Rgb[i] = (byte)rgb[0];

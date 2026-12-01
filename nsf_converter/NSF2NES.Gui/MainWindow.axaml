@@ -10,7 +10,7 @@
     <Grid Margin="12" ColumnDefinitions="*,16,400">
 
         <!-- Left: input/output, image settings and preview, convert + log -->
-        <Grid Grid.Column="0" RowDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto,Auto,110">
+        <Grid Grid.Column="0" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,*,Auto,Auto,110">
 
             <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto">
                 <TextBlock Grid.Row="0" Grid.Column="0" Text="Input NSF:" VerticalAlignment="Center" Margin="0,0,8,4" />
@@ -51,7 +51,16 @@
                 </ComboBox>
             </Grid>
 
-            <WrapPanel Grid.Row="4" Margin="0,8,0,0" Orientation="Horizontal">
+            <Grid Grid.Row="4" Margin="0,8,0,0" ColumnDefinitions="Auto,*,Auto,Auto">
+                <TextBlock Grid.Column="0" Text="Font:" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBox Grid.Column="1" x:Name="FontPathBox" Margin="0,0,8,0"
+                         PlaceholderText="Optional PNG font atlas (built-in font if empty)"
+                         ToolTip.Tip="145x37 PNG, template: nes_player/res/font_atlas.png" />
+                <Button Grid.Column="2" x:Name="BrowseFontButton" Content="Browse…" Margin="0,0,8,0" />
+                <Button Grid.Column="3" x:Name="ClearFontButton" Content="Clear" />
+            </Grid>
+
+            <WrapPanel Grid.Row="5" Margin="0,8,0,0" Orientation="Horizontal">
                 <TextBlock Text="Mode:" VerticalAlignment="Center" Margin="0,0,8,0" />
                 <ComboBox x:Name="ImageModeBox" SelectedIndex="0" MinWidth="120" Margin="0,0,16,4">
                     <ComboBoxItem Content="Color" Tag="0" />
@@ -72,7 +81,7 @@
                 <TextBlock x:Name="ImageStrengthText" VerticalAlignment="Center" MinWidth="32" Margin="8,0,0,0" />
             </WrapPanel>
 
-            <Grid Grid.Row="5" Margin="0,8,0,0" ColumnDefinitions="*,12,Auto" RowDefinitions="Auto,*">
+            <Grid Grid.Row="6" Margin="0,8,0,0" ColumnDefinitions="*,12,Auto" RowDefinitions="Auto,*">
                 <ListBox Grid.Row="0" Grid.Column="0" x:Name="StageList" Margin="0,0,0,4" SelectionMode="Single">
                     <ListBox.ItemsPanel>
                         <ItemsPanelTemplate>
@@ -99,7 +108,7 @@
                 </StackPanel>
             </Grid>
 
-            <WrapPanel Grid.Row="6" Margin="0,12,0,0" Orientation="Horizontal">
+            <WrapPanel Grid.Row="7" Margin="0,12,0,0" Orientation="Horizontal">
                 <TextBlock Text="Player RAM:" VerticalAlignment="Center" Margin="0,0,8,0" />
                 <TextBox x:Name="RamBaseBox" Width="80" Margin="0,0,16,0" PlaceholderText="auto"
                          ToolTip.Tip="Address of the player's RAM block, $0100-$07FF. Empty: picked from RAM the song doesn't use." />
@@ -108,12 +117,12 @@
                          ToolTip.Tip="Address of the player's 4 zero-page bytes, $00-$FC. Empty: picked from bytes the song never reads." />
             </WrapPanel>
 
-            <StackPanel Grid.Row="7" Orientation="Horizontal" Margin="0,12,0,8" Spacing="8">
+            <StackPanel Grid.Row="8" Orientation="Horizontal" Margin="0,12,0,8" Spacing="8">
                 <Button x:Name="ConvertButton" Content="Convert" FontWeight="Bold" Padding="16,6" />
                 <TextBlock x:Name="StatusText" VerticalAlignment="Center" Opacity="0.7" />
             </StackPanel>
 
-            <TextBox Grid.Row="8" x:Name="LogBox"
+            <TextBox Grid.Row="9" x:Name="LogBox"
                      IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
                      FontFamily="Consolas,Menlo,monospace"
                      VerticalContentAlignment="Top"

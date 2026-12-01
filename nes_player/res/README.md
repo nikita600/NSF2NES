@@ -1,11 +1,14 @@
 # res
 
-`font.s` — a bold 7x7 NES-style font, ASCII $20 (space) - $5A ('Z') contiguous,
-covering digits, uppercase letters, and the punctuation used in NSF header
-metadata (`. , ' - & : ; < > ? / ! ( ) " + =`). Generated output - edit the `GLYPHS` table
+`font.s` — a bold 7x7 NES-style font, ASCII $20 (space) - $5F ('_') contiguous:
+digits, uppercase letters and punctuation. Generated output - edit the `GLYPHS` table
 in `../scripts/gen_font.py` and re-run it, don't hand-edit `font.s`. The
 font itself is CHR RAM, uploaded to the PPU by `core/main.s`
 (`upload_font`) at boot, not baked into the iNES header's CHR-ROM.
+
+`font_atlas.png` — the same font as a `--font` atlas template, written by the
+same script. `font_custom.s` (not checked in) is generated from a `--font`
+atlas by `NSF2NES.Core/FontAtlas.cs` and replaces `font.s` in that build.
 
 `font.inc` — the `.import`/size declarations `core/main.s` needs to use it.
 

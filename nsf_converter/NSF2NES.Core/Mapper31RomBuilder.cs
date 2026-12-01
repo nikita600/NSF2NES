@@ -17,11 +17,12 @@ public static class Mapper31RomBuilder
     /// <param name="imageSettings">How the image is converted; null = color, no dither. Ignored for the default cover.</param>
     /// <param name="defaultCover">Artwork used when <paramref name="imagePath"/> is null.</param>
     /// <param name="ramOptions">Player RAM placement overrides; null = automatic.</param>
+    /// <param name="font">Font CHR from <see cref="FontAtlas.Load"/>; null = built-in.</param>
     /// <returns>The APU capture plan and RAM layout used for this ROM, for build logs.</returns>
     public static (ApuCapturePlan Capture, PlayerRamLayout Ram) Build(
         string repoRoot, NsfHeader header, string nsfAbsolutePath, string outputPath, string? imagePath = null,
         ImageSettings? imageSettings = null, DefaultCover defaultCover = DefaultCover.Nes,
-        PlayerRamOptions? ramOptions = null)
+        PlayerRamOptions? ramOptions = null, byte[]? font = null)
     {
         string nesPlayerDir = Path.Combine(repoRoot, "nes_player");
         long nsfDataLength = new FileInfo(nsfAbsolutePath).Length - NsfHeader.HeaderSize;
@@ -66,7 +67,7 @@ public static class Mapper31RomBuilder
             ProcessRunner.Run(ca65, [$"core/{name}.s", "-o", $"obj/{name}.o"], nesPlayerDir);
         }
         ProcessRunner.Run(ca65, ["mappers/mapper31.s", "-o", "obj/mapper31.o"], nesPlayerDir);
-        ProcessRunner.Run(ca65, ["res/font.s", "-o", "obj/font.o"], nesPlayerDir);
+        ProcessRunner.Run(ca65, [FontAtlas.PrepareSource(nesPlayerDir, font), "-o", "obj/font.o"], nesPlayerDir);
         ProcessRunner.Run(ca65, ["res/image.s", "-o", "obj/image.o"], nesPlayerDir);
         ProcessRunner.Run(ca65, ["res/scope_chr.s", "-o", "obj/scope_chr.o"], nesPlayerDir);
 

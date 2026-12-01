@@ -27,6 +27,7 @@ public partial class MainWindow : Window
     private int _imageVersion;
     private string? _autoOutputPath;
     private bool _isConverting;
+    private byte[]? _previewFont; // from the font atlas box; null = built-in
     private readonly List<TextBox> _trackTitleBoxes = [];
     private int? _previewTrack; // track whose title box last had focus; null = starting track
 
@@ -48,6 +49,9 @@ public partial class MainWindow : Window
         BrowseNesButton.Click += OnBrowseNesClick;
         BrowseImageButton.Click += OnBrowseImageClick;
         ClearImageButton.Click += (_, _) => ImagePathBox.Text = "";
+        BrowseFontButton.Click += OnBrowseFontClick;
+        ClearFontButton.Click += (_, _) => FontPathBox.Text = "";
+        FontPathBox.TextChanged += (_, _) => OnFontPathChanged();
         ConvertButton.Click += OnConvertClick;
 
         NsfPathBox.TextChanged += (_, _) => OnNsfPathChanged();
@@ -185,6 +189,49 @@ public partial class MainWindow : Window
         if (picked.Count > 0 && picked[0].TryGetLocalPath() is { } path)
         {
             ImagePathBox.Text = path;
+        }
+    }
+
+    private async void OnBrowseFontClick(object? sender, RoutedEventArgs e)
+    {
+        IReadOnlyList<IStorageFile> picked = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Select font atlas (PNG)",
+            AllowMultiple = false,
+            FileTypeFilter = [new FilePickerFileType("PNG images") { Patterns = ["*.png"] }],
+        });
+
+        if (picked.Count > 0 && picked[0].TryGetLocalPath() is { } path)
+        {
+            FontPathBox.Text = path;
+        }
+    }
+
+    private void OnFontPathChanged()
+    {
+        _previewFont = null;
+        StatusText.Text = "";
+        if (NonEmpty(FontPathBox.Text) is { } path && File.Exists(path))
+        {
+            TryLoadFont(path, out _previewFont);
+        }
+
+        UpdatePlayerScreen();
+    }
+
+    private bool TryLoadFont(string path, out byte[]? font)
+    {
+        try
+        {
+            font = FontAtlas.Load(path);
+            return true;
+        }
+        catch (InvalidDataException ex)
+        {
+            font = null;
+            StatusText.Text = "Bad font atlas, see log.";
+            Log(ex.Message);
+            return false;
         }
     }
 
@@ -421,7 +468,7 @@ public partial class MainWindow : Window
             ? "Player screen"
             : "Player screen (image not supported on mapper 69)";
 
-        ScreenImage.Source = ToBitmap(_playerScreen.Render(EditedHeader(), image, _previewTrack));
+        ScreenImage.Source = ToBitmap(_playerScreen.Render(EditedHeader(), image, _previewTrack, _previewFont));
     }
 
     // ---------------------------------------------------------------- convert
@@ -462,11 +509,23 @@ public partial class MainWindow : Window
             return;
         }
 
+        // Re-read on every build, so edits to the atlas are picked up.
+        byte[]? font = null;
+        if (NonEmpty(FontPathBox.Text) is { } fontPath)
+        {
+            if (!TryLoadFont(fontPath, out font))
+            {
+                return;
+            }
+            _previewFont = font;
+            UpdatePlayerScreen();
+        }
+
         string? imagePath = NonEmpty(ImagePathBox.Text);
         ImageSettings imageSettings = ReadImageSettings();
         SongInfo songInfo = new(
             TitleBox.Text ?? "", ArtistBox.Text ?? "", CopyrightBox.Text ?? "", ReadTrackTitles(), ReadDefaultCover(),
-            new PlayerRamOptions((ushort?)ramBase, (byte?)zpBase));
+            new PlayerRamOptions((ushort?)ramBase, (byte?)zpBase), font);
         string repoRoot = _repoRoot;
 
         _isConverting = true;
@@ -483,7 +542,8 @@ public partial class MainWindow : Window
     }
 
     private readonly record struct SongInfo(
-        string Title, string Artist, string Copyright, string[] TrackTitles, DefaultCover Cover, PlayerRamOptions Ram);
+        string Title, string Artist, string Copyright, string[] TrackTitles, DefaultCover Cover, PlayerRamOptions Ram,
+        byte[]? Font);
 
     private bool ConvertOne(
         string inputPath, string outputPath, string repoRoot, string? imagePath, ImageSettings imageSettings, SongInfo songInfo)
@@ -517,7 +577,7 @@ public partial class MainWindow : Window
                 case TargetMapper.Mapper31Nsf:
                     var (capture, ram) = Mapper31RomBuilder.Build(
                         repoRoot, header, Path.GetFullPath(inputPath), outputPath, imagePath, imageSettings, songInfo.Cover,
-                        songInfo.Ram);
+                        songInfo.Ram, songInfo.Font);
                     Log(ram.Summary);
                     Log(capture.Summary);
                     break;
@@ -527,7 +587,7 @@ public partial class MainWindow : Window
                         Log("Image is not supported on the Mapper 69 (Sunsoft 5B) target yet; ignoring.");
                     }
                     Log(Mapper69RomBuilder.Build(
-                        repoRoot, header, Path.GetFullPath(inputPath), outputPath, songInfo.Ram).Summary);
+                        repoRoot, header, Path.GetFullPath(inputPath), outputPath, songInfo.Ram, songInfo.Font).Summary);
                     break;
                 default:
                     Log($"ROM generation for mapper {(int)mapper} ({mapper}) is not implemented yet.");

@@ -21,15 +21,16 @@ public static class CliApp
         }
 
         // Option flags (--image, --cover, --image-gray, --image-tint, --image-dither, --image-dither-strength,
-        // see NSF2NES.Core/ImageIncGenerator.cs; --track-titles; --ram-base, --zp-base, see NSF2NES.Core/PlayerRam.cs). Pulled out before the rest of argument
+        // see NSF2NES.Core/ImageIncGenerator.cs; --font, see NSF2NES.Core/FontAtlas.cs; --track-titles; --ram-base, --zp-base, see NSF2NES.Core/PlayerRam.cs). Pulled out before the rest of argument
         // parsing below so they can appear anywhere and don't interfere with the
         // single/-o/batch/drop forms.
         var remainingArgs = new List<string>(cliArgs);
-        string? imagePath, coverArg, ditherArg, strengthArg, tintArg, titlesArg, ramBaseArg, zpBaseArg;
+        string? imagePath, coverArg, ditherArg, strengthArg, tintArg, titlesArg, ramBaseArg, zpBaseArg, fontArg;
         try
         {
             imagePath = TakeFlagValue(remainingArgs, "--image");
             titlesArg = TakeFlagValue(remainingArgs, "--track-titles");
+            fontArg = TakeFlagValue(remainingArgs, "--font");
             coverArg = TakeFlagValue(remainingArgs, "--cover");
             ditherArg = TakeFlagValue(remainingArgs, "--image-dither");
             strengthArg = TakeFlagValue(remainingArgs, "--image-dither-strength");
@@ -109,7 +110,21 @@ public static class CliApp
             }
         }
 
-        var options = new BuildOptions(imagePath, imageSettings, cover, trackTitles, ramOptions);
+        byte[]? font = null;
+        if (fontArg is not null)
+        {
+            try
+            {
+                font = FontAtlas.Load(fontArg);
+            }
+            catch (InvalidDataException ex)
+            {
+                Console.Error.WriteLine(ex.Message);
+                return 1;
+            }
+        }
+
+        var options = new BuildOptions(imagePath, imageSettings, cover, trackTitles, ramOptions, font);
         return Convert(cliArgs, options);
     }
 
@@ -250,7 +265,8 @@ public static class CliApp
                 case TargetMapper.Mapper31Nsf:
                     var (capture, ram) = Mapper31RomBuilder.Build(
                         repoRoot, header, Path.GetFullPath(inputPath), outputPath, options.ImagePath, options.ImageSettings,
-                        defaultCover: options.Cover, ramOptions: options.Ram);
+                        defaultCover: options.Cover, ramOptions: options.Ram,
+                        font: options.Font);
                     Console.WriteLine(ram.Summary);
                     Console.WriteLine(capture.Summary);
                     break;
@@ -261,7 +277,7 @@ public static class CliApp
                             "--image is not supported on the Mapper 69 (Sunsoft 5B) target yet; ignoring.");
                     }
                     Console.WriteLine(Mapper69RomBuilder.Build(
-                        repoRoot, header, Path.GetFullPath(inputPath), outputPath, options.Ram).Summary);
+                        repoRoot, header, Path.GetFullPath(inputPath), outputPath, options.Ram, options.Font).Summary);
                     break;
                 default:
                     Console.Error.WriteLine(
@@ -296,6 +312,7 @@ public static class CliApp
         Console.Error.WriteLine("  --image-dither <mode>  none | fs (Floyd-Steinberg) | ordered (default: ordered with");
         Console.Error.WriteLine("                         --image-gray/--image-tint, none otherwise)");
         Console.Error.WriteLine("  --image-dither-strength <f>  Dither strength in (0, 1] (default 1.0)");
+        Console.Error.WriteLine("  --font <atlas.png>     Player font from a PNG atlas (template: nes_player/res/font_atlas.png)");
         Console.Error.WriteLine("  --track-titles <file>  Text file with one track title per line (line N = track N)");
         Console.Error.WriteLine("  --ram-base <hex>       Player RAM block address, $0100-$07FF (default: picked from a trace)");
         Console.Error.WriteLine("  --zp-base <hex>        Player zero-page pointers address, $00-$FC (default: picked from a trace)");
@@ -321,5 +338,6 @@ public static class CliApp
     }
 
     private record BuildOptions(
-        string? ImagePath, ImageSettings ImageSettings, DefaultCover Cover, IReadOnlyList<string> TrackTitles, PlayerRamOptions Ram);
+        string? ImagePath, ImageSettings ImageSettings, DefaultCover Cover, IReadOnlyList<string> TrackTitles, PlayerRamOptions Ram,
+        byte[]? Font);
 }

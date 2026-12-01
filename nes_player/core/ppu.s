@@ -295,7 +295,7 @@ done:
 .endproc
 
 ; Converts a raw ASCII byte in A to a font_chr tile index: lowercase folds
-; to uppercase, anything outside the font's $20-$5A range becomes a blank
+; to uppercase, anything outside the font's $20-$5F range becomes a blank
 ; (tile 0, space).
 .proc ascii_to_tile
     cmp #'a'
@@ -307,7 +307,7 @@ done:
 no_fold:
     cmp #$20
     bcc unsupported
-    cmp #($5A + 1)
+    cmp #($5F + 1)
     bcs unsupported
     sec
     sbc #$20

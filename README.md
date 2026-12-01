@@ -22,7 +22,7 @@ Nothing else to install. Run `nsf2nes.exe`.
 ## Usage
 
 `nsf2nes.exe` without arguments opens the window: one NSF at a time, with live image
-and player-screen previews, editable title/artist/copyright and per-track titles.
+and player-screen previews, an optional font atlas, editable title/artist/copyright and per-track titles.
 
 With arguments it works as a command-line tool:
 
@@ -37,8 +37,14 @@ nsf2nes "song.nsf" --image logo.png --image-tint 1 # same detail in a ramp of th
 nsf2nes "song.nsf" --image logo.png --image-dither fs --image-dither-strength 0.8
                                        # dither: none | fs | ordered (default ordered with --image-gray)
 nsf2nes "song.nsf" --track-titles titles.txt  # text file, line N = title of track N
+nsf2nes "song.nsf" --font font.png     # custom player font from a PNG atlas
 nsf2nes "song.nsf" --ram-base 0600 --zp-base F0  # player RAM / zero-page address, hex (default: auto)
 ```
+
+A font atlas is a 145x37 PNG (or an integer upscale): a 1px red grid with 16x4 cells
+of 8x8 pixels, characters from space to `_` in ASCII order, white on opaque black.
+Keep the space cell empty. Start from
+[nes_player/res/font_atlas.png](nes_player/res/font_atlas.png), the built-in font.
 
 The player keeps its state in a RAM block and 4 zero-page bytes. By default the
 converter traces every track and picks RAM the song doesn't use (the stack page
