@@ -15,8 +15,9 @@ that older hardware.
 
 ## Download
 
-Get the Windows x64 zip from [Releases](https://github.com/nikita600/NSF2NES/releases)
-and extract it to a writable folder. Nothing else to install. Run `nsf2nes.exe`.
+Get the Windows zip from [Releases](https://github.com/nikita600/NSF2NES/releases)
+(`win-x64`; `win-x86` only for 32-bit Windows) and extract it to a writable folder.
+Nothing else to install. Run `nsf2nes.exe`.
 
 ## Usage
 
@@ -69,7 +70,8 @@ dotnet run --project nsf_converter/NSF2NES.Gui             # window
 dotnet run --project nsf_converter/NSF2NES.Gui -- <args>   # command line
 ```
 
-Make a release zip in `publish/`:
+Make the x64 and x86 release zips in `publish/`. The x86 one also needs the 32-bit
+snapshot (`cc65-snapshot-win32.zip`) extracted so that `cc65-x86/bin/ca65.exe` exists:
 
 ```
 .\release.bat 1.0.0
