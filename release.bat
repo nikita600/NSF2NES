@@ -70,7 +70,7 @@ rem The apps find nes_player\ and cc65\ next to the exe (RepoLayout.cs).
 :publish
 dotnet publish nsf_converter\%1 -c Release -r win-x64 --self-contained ^
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true ^
-    -p:EnableCompressionInSingleFile=true -p:DebugType=none ^
+    -p:EnableCompressionInSingleFile=true -p:PublishTrimmed=true -p:DebugType=none ^
     -p:Version=%VERSION% -o "%BUILD%\%1" || exit /b 1
 copy /y "%BUILD%\%1\%1.exe" "%STAGE%\%2" >nul
 exit /b %errorlevel%
