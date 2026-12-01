@@ -68,7 +68,7 @@ dotnet run --project nsf_converter/NSF2NES.Gui             # GUI
 Make a release zip in `publish/`:
 
 ```
-powershell -ExecutionPolicy Bypass -File release.ps1 -Version 1.0.0
+.\release.bat 1.0.0
 ```
 
 ## Supported mappers
