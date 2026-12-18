@@ -34,6 +34,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        Title = $"NSF2NES {NSF2NES.Cli.AppVersion.Current}";
 
         try
         {

@@ -13,6 +13,12 @@ public static class CliApp
             return 0;
         }
 
+        if (args is ["--version" or "-v"])
+        {
+            Console.WriteLine($"NSF2NES {AppVersion.Current}");
+            return 0;
+        }
+
         string[] cliArgs = args;
         if (cliArgs.Length > 0 && cliArgs[0] == "convert")
         {
@@ -298,6 +304,7 @@ public static class CliApp
 
     private static void PrintUsage()
     {
+        Console.Error.WriteLine($"NSF2NES {AppVersion.Current}");
         Console.Error.WriteLine("Usage:");
         Console.Error.WriteLine("  nsf2nes                                 Open the window");
         Console.Error.WriteLine("  nsf2nes <input.nsf> [more.nsf ...]      Convert one or more NSFs next to themselves");
